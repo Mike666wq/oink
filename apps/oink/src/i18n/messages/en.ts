@@ -16,6 +16,7 @@ export const en = {
   "鼠标侧键 2": "Mouse side button 2",
   "无法录制鼠标快捷键": "Unable to record a mouse shortcut",
   "工具": "Tools",
+  "安装版 Oink 运行时，在 Nautilus 的“脚本”菜单中将复制的图片和文本粘贴到当前文件夹": "With the installed Oink app running, use the Nautilus Scripts menu to paste copied images and text into the current folder",
   "在右键菜单添加“粘贴为文件”": "Add “Paste as File” to the context menu",
   "复制图片、文本时，可在 Finder 中粘贴为文件": "Paste copied images and text as files in Finder",
   "复制图片、文本时，可在资源管理器中粘贴为文件": "Paste copied images and text as files in File Explorer",

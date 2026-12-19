@@ -16,6 +16,8 @@ use std::{
 fn platform() -> ClipPlatform {
     if cfg!(target_os = "macos") {
         ClipPlatform::Mac
+    } else if cfg!(target_os = "linux") {
+        ClipPlatform::Linux
     } else {
         ClipPlatform::Windows
     }
@@ -23,11 +25,13 @@ fn platform() -> ClipPlatform {
 fn format(name: &str) -> NativeFormat {
     match platform() {
         ClipPlatform::Mac => NativeFormat::Mac(name.into()),
+        ClipPlatform::Linux => NativeFormat::Unknown(format!("linux-mime:{name}")),
         _ => NativeFormat::WindowsRegistered(name.into()),
     }
 }
 fn name(format: &NativeFormat) -> String {
     match format {
+        NativeFormat::Unknown(n) if n.starts_with("linux-mime:") => n[11..].to_owned(),
         NativeFormat::Mac(n) | NativeFormat::WindowsRegistered(n) | NativeFormat::Unknown(n) => n.clone(),
         NativeFormat::WindowsPredefined(n) => format!("win-cf:{n}"),
     }
@@ -209,6 +213,7 @@ pub(super) fn capture(fake: &FakeClipboard, _data: &Path) -> Result<oink_clipboa
                 id,
                 format: format(match platform() {
                     ClipPlatform::Mac => oink_clipboard::dedupe::MARKER_MAC,
+                    ClipPlatform::Linux => "application/x-oink-clip-id",
                     _ => oink_clipboard::dedupe::MARKER_WINDOWS,
                 }),
                 medium: Medium::Bytes,
@@ -239,6 +244,7 @@ pub(super) fn capture(fake: &FakeClipboard, _data: &Path) -> Result<oink_clipboa
             ClipData::Custom { platform, name, bytes } => (
                 match platform {
                     ClipPlatform::Mac => NativeFormat::Mac(name.clone()),
+                    ClipPlatform::Linux => format(name),
                     _ => NativeFormat::WindowsRegistered(name.clone()),
                 },
                 oink_clipboard::formats::is_marker(*platform, name).then_some(StandardFormat::Privacy),

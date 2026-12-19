@@ -4,9 +4,10 @@
 //! 画面代码上色、摆放：
 //!
 //! - macOS：CoreText，系统界面字体（拉丁 / 数字是 SF，中文落到苹方）——与界面里的字体相同；
-//! - Windows：GDI，「Microsoft YaHei UI」（微软雅黑）——与界面里的中文字体相同。
+//! - Windows：GDI，「Microsoft YaHei UI」（微软雅黑）——与界面里的中文字体相同；
+//! - Linux：Pango / Cairo，系统无衬线字体与中文回退字体。
 //!
-//! 两个平台的字形不同（各用自己的系统界面字体，仓库里不带字体文件），但字号、位置、颜色由共用代码按毫米
+//! 各平台的字形不同（各用自己的系统界面字体，仓库里不带字体文件），但字号、位置、颜色由共用代码按毫米
 //! 决定：大小按「大写字母 / 数字的高度」（cap 高）给定，在每块屏幕上按它的像素密度直接画到设备像素，
 //! 所以任何缩放比例下都是清晰的。数字按等宽排（[`Pen::tabular_centered`]），计时跳动时不左右晃。
 //!
@@ -72,7 +73,7 @@ impl TextRaster for StrokeText {
 
 /// 本机平台的系统文字；平台没有实现或字体创建失败时是 [`StrokeText`]。
 pub fn system() -> Box<dyn TextRaster> {
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     if let Some(t) = platform::SystemText::new() {
         return Box::new(t);
     }
@@ -81,7 +82,7 @@ pub fn system() -> Box<dyn TextRaster> {
 
 /// System UI text at the Toast's title (600) and description (450) weights.
 pub fn system_toast() -> Box<dyn TextRaster> {
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     if let Some(t) = platform::SystemText::toast() {
         return Box::new(t);
     }
@@ -90,7 +91,7 @@ pub fn system_toast() -> Box<dyn TextRaster> {
 
 /// System UI text at medium (500) weight, matching dimension annotation labels.
 pub fn system_medium() -> Box<dyn TextRaster> {
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     if let Some(t) = platform::SystemText::medium() {
         return Box::new(t);
     }
@@ -103,6 +104,10 @@ mod platform;
 
 #[cfg(windows)]
 #[path = "text_windows.rs"]
+mod platform;
+
+#[cfg(target_os = "linux")]
+#[path = "text_linux.rs"]
 mod platform;
 
 fn blit(c: &mut Canvas, m: &Mask, x: f64, y_cap_top: f64, color: Color) {

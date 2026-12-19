@@ -79,7 +79,10 @@ export function App() {
     const prefs = usePreferences();
     const view = new URLSearchParams(location.search).get('view') ?? 'main';
     const pairing = usePairing(view === 'main');
-    const platform = state.boot?.platform === 'windows' ? 'win' : 'mac';
+    const linux = state.boot?.platform === 'linux';
+    // Linux uses the shared custom title bar and Ctrl shortcuts, with its own settings.
+    const platform = linux || state.boot?.platform === 'windows' ? 'win' : 'mac';
+    const settingsPlatform = linux ? 'linux' : platform;
     const [controlTargets,setControlTargets]=useState<ReadonlyMap<string,ControlAction[]>>(()=>new Map());
     const [controls]=useState(()=>new ControlActions({
         read:(device,action)=>controlObservation(agent.get().cards,device,action),
@@ -119,7 +122,7 @@ export function App() {
     // next toggle from the newest intent, never a captured render's old value.
     const currentDevices=()=>presentControls(agent.get().cards,controls.targets(),agent.get().permissions);
     const self = devices.find(d => d.group === 'self');
-    const remotePaused = platform === 'win' && self?.pauseReason === 'remote_desktop';
+    const remotePaused = state.boot?.platform === 'windows' && self?.pauseReason === 'remote_desktop';
     const [navOpen, setNavOpen] = useState(true);
     const [maximized,setMaximized] = useState(false);
     const [windowActive,setWindowActive] = useState(true);
@@ -222,14 +225,14 @@ export function App() {
             const window=getCurrentWindow();
             // macOS zoom keeps a floating shell; fullscreen and Windows
             // maximization fill the desktop without a gutter or corners.
-            const update=async()=>setMaximized(await window.isFullscreen() || (await window.isMaximized() && state.boot?.platform === 'windows'));
+            const update=async()=>setMaximized(await window.isFullscreen() || (await window.isMaximized() && platform === 'win'));
             await update();
             const resized=await window.onResized(()=>{void update();});
             const focused=await window.onFocusChanged(event=>setWindowActive(event.payload));
             if(stopped){resized();focused();}else stops.push(resized,focused);
         });
         return()=>{stopped=true;stops.forEach(stop=>stop());};
-    },[state.boot?.platform]);
+    },[platform]);
 
     // Authoritative state replaces the present value, except while an operation runs:
     // its own echoes must not overwrite the checkpoint it may still restore.
@@ -590,7 +593,10 @@ export function App() {
         return true;
     }));
     const grant = async (id: PermissionId) => {
-        if (id === 'files')
+        if (linux && (id === 'accessibility' || id === 'input')) {
+            await api.requestPermission(id === 'input' ? 'input_monitoring' : 'accessibility');
+            await agent.query('permissions', api.permissions);
+        } else if (id === 'files')
             await enableFileProvider();
         else if (id === 'audio')
             await api.requestPermission('audio_capture');
@@ -601,7 +607,7 @@ export function App() {
         if (id === 'files') await enableFileProvider();
         else await api.openPermissionSettings(id === 'input' ? 'input_monitoring' : id === 'network' ? 'local_network' : id === 'audio' ? 'audio_capture' : 'accessibility');
     };
-    const accessibilityGrant = useGrant(grant, openPermissionSettings);
+    const accessibilityGrant = useGrant(grant, linux ? undefined : openPermissionSettings);
     // A screen is hidden by its own bit or by its device's screen sharing being off.
     const menuScreens = (geometry?.geometry.screens ?? []).map(s => {
         const sharing = history.value?.screen_shared?.find(d => d.device === s.key.device);
@@ -684,7 +690,7 @@ export function App() {
     // Otherwise macOS 14 can briefly show it while the initial query is pending.
     if (!state.permissions.some(p => p.kind === 'local_network')) permissions.network = 'not_required';
     const localStatus = state.cards?.cards.find(card => card.section === 'this_device')?.status;
-    if ([localStatus?.mouse.fault?.code, localStatus?.keyboard.fault?.code].includes('capture_unavailable')) {
+    if (!linux && [localStatus?.mouse.fault?.code, localStatus?.keyboard.fault?.code].includes('capture_unavailable')) {
         if (permissions.accessibility === 'granted') permissions.accessibility = 'restart_required';
         if (permissions.input === 'granted') permissions.input = 'restart_required';
     }
@@ -711,7 +717,7 @@ export function App() {
                     } }} version={state.boot?.version ?? version} sideExtra={navMode === 'add' ? <SelfInfo container={winEl}/> : null} titleEnd={<><UpgradeButton/><PromoArea sponsor={!prefs.presentation.hide_sponsor} container={winEl}/></>} titleCenter={self?.paused ? <span className="win__paused"><PauseGlyph/>{tr('共享已暂停')}</span> : null} navBack={!remotePaused && platform === 'win' && navMode !== 'devices' ? { title: navMode === 'add' ? tr('添加设备') : tr('设置'), label: tr('返回设备列表'), onBack: () => setNavMode('devices') } : null} nav={collapsed => remotePaused ? null : <>
           <div className="nav-stack">
             {platform === 'win' && <RequestsGroup pairing={pairing} collapsed={collapsed} onExpand={() => setNavOpen(true)} hidden={navMode === 'settings'}/>}
-            <div className="nav-view" key={navMode} data-view={navMode} data-anim={navSwitched ? '' : undefined}>{platform === 'mac' && <><AddHead open={navMode !== 'devices'} title={navMode === 'add' ? tr('添加设备') : tr('设置')} onBack={() => setNavMode('devices')}/><RequestsGroup pairing={pairing} collapsed={collapsed} onExpand={() => setNavOpen(true)} hidden={navMode === 'settings'}/></>}{navMode === 'add' ? <AddPanel pairing={pairing}/> : navMode === 'settings' ? <SettingsNav platform={platform} query={query} onQuery={setQuery} active={section} onJump={id => setJump({ section: id, n: Date.now() })}/> : <DeviceList onGrantPermission={grantDevicePermission} onGrantAccessibility={() => { void accessibilityGrant.grant('accessibility'); }} devices={devices} selectedId={selectedDevice} onSelect={id => { setNavOpen(true); selectDevice(id); }} onToggle={toggle} onPause={menu.onPause} onSpeaker={menu.onSpeaker} onMicrophone={microphone} hiddenScreens={hiddenScreens} collapsed={collapsed} now={Date.now()} onReorder={(id, placement) => api.moveDeviceOrder(id, placement)}/>}</div>
+            <div className="nav-view" key={navMode} data-view={navMode} data-anim={navSwitched ? '' : undefined}>{platform === 'mac' && <><AddHead open={navMode !== 'devices'} title={navMode === 'add' ? tr('添加设备') : tr('设置')} onBack={() => setNavMode('devices')}/><RequestsGroup pairing={pairing} collapsed={collapsed} onExpand={() => setNavOpen(true)} hidden={navMode === 'settings'}/></>}{navMode === 'add' ? <AddPanel pairing={pairing}/> : navMode === 'settings' ? <SettingsNav platform={settingsPlatform} query={query} onQuery={setQuery} active={section} onJump={id => setJump({ section: id, n: Date.now() })}/> : <DeviceList onGrantPermission={grantDevicePermission} onGrantAccessibility={() => { void accessibilityGrant.grant('accessibility'); }} devices={devices} selectedId={selectedDevice} onSelect={id => { setNavOpen(true); selectDevice(id); }} onToggle={toggle} onPause={menu.onPause} onSpeaker={menu.onSpeaker} onMicrophone={microphone} hiddenScreens={hiddenScreens} collapsed={collapsed} now={Date.now()} onReorder={(id, placement) => api.moveDeviceOrder(id, placement)}/>}</div>
           </div>
         </>}>
         {remotePaused ? <div className="disp"><div className="disp__canvas"><StartupPanel raw="rdp"/></div></div> : <div className="disp" data-hidden={navMode === 'settings' ? '' : undefined} aria-hidden={navMode === 'settings' || undefined} inert={navMode === 'settings'}>
@@ -731,7 +737,7 @@ export function App() {
           </div>
         </div>
         }
-        {!remotePaused && settingsMounted && <SettingsPage open={navMode === 'settings'} platform={platform} api={prefs} capsIme={state.input?.mac_caps_switches_input_source ?? null} query={query} jump={jump} onActive={setSection} version={state.boot?.version ?? version} upgrade={{ available: false, next: '' }} perms={permissions} onGrant={grant} onOpenPermissionSettings={openPermissionSettings} onLog={() => { }} onAbout={menu.onAbout} onBlocklist={() => setBlockedOpen(true)} layoutProfiles={<ProfileList state={profiles} platform={platform} hotkeys={profileHotkeys} onHotkey={setProfileHotkey} onRename={renameProfile} onDelete={deleteProfile}/>} onOnboarding={replayOnboarding}/>}
+        {!remotePaused && settingsMounted && <SettingsPage open={navMode === 'settings'} platform={settingsPlatform} api={prefs} capsIme={state.input?.mac_caps_switches_input_source ?? null} query={query} jump={jump} onActive={setSection} version={state.boot?.version ?? version} upgrade={{ available: false, next: '' }} perms={permissions} onGrant={grant} onOpenPermissionSettings={openPermissionSettings} onLog={() => { }} onAbout={menu.onAbout} onBlocklist={() => setBlockedOpen(true)} layoutProfiles={<ProfileList state={profiles} platform={platform} hotkeys={profileHotkeys} onHotkey={setProfileHotkey} onRename={renameProfile} onDelete={deleteProfile}/>} onOnboarding={replayOnboarding}/>}
       </DesktopWindow>
     </SideContextMenu>;
     // oink-ui ships built-in component strings (default aria labels, key names)

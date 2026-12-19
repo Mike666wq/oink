@@ -3,6 +3,7 @@ import { Icon } from 'oink-ui';
 import type { ReactNode } from 'react';
 import type { Platform } from '../window/DesktopWindow';
 import { SHORTCUTS } from './Shortcuts';
+export type SettingsPlatform = Platform | 'linux';
 export type SectionId = 'general' | 'appearance' | 'layout' | 'input' | 'clipboard' | 'audio' | 'shortcuts' | 'tools' | 'permissions' | 'diagnostics';
 type Text = string | ((p: Platform) => string);
 export interface ItemMeta {
@@ -316,10 +317,31 @@ export const SECTIONS: SectionMeta[] = [
         ],
     },
 ];
-export const sectionsFor = (p: Platform, shortcuts = SHORTCUTS): SectionMeta[] => SECTIONS.filter((s) => !s.only || s.only === p)
-    .map((s) => ({ ...s, items: (s.id === 'shortcuts' ? shortcuts.filter(row=>!row.only || row.only===p).map(row=>({id:`sc-${row.id}`,label:row.label,desc:row.desc,keywords:`${tr('快捷键 热键')} ${row.keywords}`})) : s.items).filter((i: ItemMeta) => !i.only || i.only === p) }));
+export function sectionsFor(p: SettingsPlatform, shortcuts = SHORTCUTS): SectionMeta[] {
+    return SECTIONS.filter(section => {
+        if (p === 'linux') return !section.only || section.id === 'permissions';
+        return !section.only || section.only === p;
+    }).map(section => {
+        if (p === 'linux' && section.id === 'tools') {
+            return { ...section, items: section.items.map(item => item.id === 'pasteAsFile'
+                ? { ...item, desc: tr('安装版 Oink 运行时，在 Nautilus 的“脚本”菜单中将复制的图片和文本粘贴到当前文件夹') }
+                : item) };
+        }
+        if (p === 'linux' && section.id === 'permissions') {
+            const items = section.items.filter(item => item.id === 'perm-accessibility' || item.id === 'perm-input')
+                .map(item => ({ ...item, label: item.id === 'perm-accessibility' ? 'RemoteDesktop' : 'InputCapture',
+                    keywords: `${text(item.label, 'win')} ${item.keywords ?? ''}` }));
+            return { ...section, items };
+        }
+        const items = section.id === 'shortcuts'
+            ? shortcuts.filter(row => !row.only || row.only === p).map(row => ({ id: `sc-${row.id}`, label: row.label, desc: row.desc, keywords: `${tr('快捷键 热键')} ${row.keywords}` }))
+            : section.items.filter(item => (!item.only || item.only === p) && (p !== 'linux' || !['autoUnlock', 'virtualMicrophone'].includes(item.id)));
+        return { ...section, items };
+    });
+}
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, '');
-export function searchSections(p: Platform, query: string, shortcuts = SHORTCUTS): Map<SectionId, Set<string> | 'all'> {
+export function searchSections(p: SettingsPlatform, query: string, shortcuts = SHORTCUTS): Map<SectionId, Set<string> | 'all'> {
+    const style = p === 'linux' ? 'win' : p;
     const q = norm(query);
     const out = new Map<SectionId, Set<string> | 'all'>();
     for (const s of sectionsFor(p, shortcuts)) {
@@ -331,7 +353,7 @@ export function searchSections(p: Platform, query: string, shortcuts = SHORTCUTS
             out.set(s.id, 'all');
             continue;
         }
-        const hit = s.items.filter((i) => [text(i.label, p), text(i.desc, p), i.keywords ?? ''].some((t) => norm(t).includes(q)));
+        const hit = s.items.filter((i) => [text(i.label, style), text(i.desc, style), i.keywords ?? ''].some((t) => norm(t).includes(q)));
         if (hit.length) {
             const matches = new Set(hit.map((i) => i.id));
             // Keep dependent controls usable when search finds only a child.

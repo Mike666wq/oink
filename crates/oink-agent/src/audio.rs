@@ -88,11 +88,11 @@ impl CaptureStream for Capture {
         }
     }
     fn finish(&mut self) -> Option<String> {
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         {
             Capture::finish(self)
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
             None
         }
@@ -303,7 +303,17 @@ impl AudioPlatform for SystemAudio {
             options.recovery_dir = Some(self.recovery_dir.clone());
             Capture::start_encoded(encoder, mute_source, options)
         };
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(target_os = "linux")]
+        let capture = {
+            if scope == CaptureScope::Global {
+                return Err("PipeWire monitor capture requires the default output scope".into());
+            }
+            if mute_source {
+                return Err("PipeWire monitor capture requires local playback to remain enabled".into());
+            }
+            Capture::start_encoded(encoder)
+        };
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         let capture: Result<Capture, String> = {
             let _ = (encoder, mute_source, scope);
             Err("system capture unsupported".into())
@@ -340,14 +350,18 @@ impl AudioPlatform for SystemAudio {
         }
     }
     fn supports_default_following(&self) -> bool {
-        cfg!(target_os = "macos")
+        cfg!(any(target_os = "macos", target_os = "linux"))
     }
     fn default_output_id(&self) -> Option<String> {
         #[cfg(target_os = "macos")]
         {
             Capture::current_default_output_id().ok()
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            Capture::current_default_output_id()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             None
         }

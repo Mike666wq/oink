@@ -96,6 +96,7 @@ pub fn platform(value: ClipPlatform) -> &'static str {
     match value {
         ClipPlatform::Mac => "macos",
         ClipPlatform::Windows => "windows",
+        ClipPlatform::Linux => "linux",
         ClipPlatform::Unknown => "unknown",
     }
 }
@@ -103,6 +104,7 @@ fn local_platform(value: &str) -> v1::Result<ClipPlatform> {
     match value {
         "macos" => Ok(ClipPlatform::Mac),
         "windows" => Ok(ClipPlatform::Windows),
+        "linux" => Ok(ClipPlatform::Linux),
         _ => Ok(ClipPlatform::Unknown),
     }
 }

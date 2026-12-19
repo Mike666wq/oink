@@ -1,10 +1,10 @@
 import { tr } from '../i18n';
 import { SearchInput } from 'oink-ui';
-import type { Platform } from '../window/DesktopWindow';
+import type { SettingsPlatform } from './schema';
 import { searchSections, sectionsFor } from './schema';
 import type { SectionId } from './schema';
 export function SettingsNav({ platform, query, onQuery, active, onJump }: {
-    platform: Platform;
+    platform: SettingsPlatform;
     query: string;
     onQuery: (q: string) => void;
     active: SectionId;

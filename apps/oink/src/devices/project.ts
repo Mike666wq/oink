@@ -20,7 +20,7 @@ export function presentCards(view: DeviceCardsView | null, intents: CardIntent[]
             ip: '', port: 0,
             latency: card.connection.kind === 'online' ? card.connection.signal.rttMs : null,
             lastSeen: card.lastSeenMs,
-            accessibilityMissing: card.os === 'macos' && (card.isSelf
+            accessibilityMissing: (card.os === 'macos' || (card.os === 'linux' && card.isSelf)) && (card.isSelf
                 ? permissions.some(p => p.kind === 'accessibility' && ['NotGranted', 'NotDetermined', 'Denied'].includes(p.state))
                 : s?.accessibilityGranted === false),
             cursor: s?.cursor.icon ?? 'unknown',

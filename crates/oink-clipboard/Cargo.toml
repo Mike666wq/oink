@@ -30,6 +30,10 @@ png = "0.18"
 # Native content transfers run on ordinary background tasks.
 tokio.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+oink-linux.workspace = true
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 block2 = "0.6"

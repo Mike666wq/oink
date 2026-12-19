@@ -3153,3 +3153,7 @@ Full terms: licenses/texts/a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26
 xmlchars 2.2.0 (MIT)
 Full terms: licenses/texts/45d196313c2647d313cc65ca9b093d2d6974b64d35ee7346f2c60c9d518dff2c.txt
 
+
+Modified Oink Linux Wayland preview, 2026-12-20. Based on oinkvm/oink 3e663a6.
+This unofficial fork adds Linux desktop integration and Debian packaging.
+See LINUX-WAYLAND.zh-CN.md for the changes and known limitations.

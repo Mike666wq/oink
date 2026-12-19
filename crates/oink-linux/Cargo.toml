@@ -1,0 +1,20 @@
+[package]
+name = "oink-linux"
+description = "Linux Wayland/GNOME 平台支持：xdg-desktop-portal（RemoteDesktop/Clipboard/InputCapture）、libei 与 Mutter 显示器配置"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+oink-foundation.workspace = true
+dbus = "0.9.12"
+libc = "0.2"
+tracing.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

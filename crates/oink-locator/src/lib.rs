@@ -3,10 +3,11 @@
 //! 何时画由输入路由决定（源端识别快速画圈，指针所在的设备输出 `Output::CursorTrail`）；本 crate 只负责
 //! 在本机屏幕上沿本机光标的轨迹画出来：
 //!
-//! - [`effect`]：效果模型与光栅化（两个平台共用一份，像素一致）；
+//! - [`effect`]：效果模型与光栅化（各平台共用）；
 //! - 平台层：macOS 为每块屏幕一个透明、鼠标穿透、不激活、在全屏应用之上的 `NSPanel`，内容是一个按格子
 //!   双线性放大的 `CALayer`；Windows 为一个跟着拖尾范围移动的分层窗口（`UpdateLayeredWindow`，逐像素
-//!   alpha，`WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST`）。
+//!   alpha，`WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST`）；
+//!   Linux 通过 X11 / XWayland 的 ARGB 窗口绘制，设置空输入区域，不请求焦点。
 //!
 //! [`CursorTrail`] 是可在任意线程调用的句柄：[`CursorTrail::pointer`] 在截获回调里调用，只把点追加到一个
 //! 有界的纯模型；绘制在专门的线程里，只在显示或淡出期间按屏幕刷新率出帧，其余时间睡在条件变量上（零开销）。
@@ -27,6 +28,11 @@ use macos as platform;
 mod windows;
 #[cfg(windows)]
 use windows as platform;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -527,7 +533,7 @@ fn render_thread(shared: Arc<Shared>) {
             }
             shared.health.frame(layers.len());
             backend.present(cell, layers);
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(windows)]
             shared.health.applied();
             shown = true;
         } else if shown {
@@ -584,36 +590,6 @@ fn over_pixel(dst: u32, src: u32) -> u32 {
 
 /// 每帧最长间隔：平台不知道刷新率时按 60 Hz。
 pub(crate) const DEFAULT_FRAME: Duration = Duration::from_micros(16_667);
-
-#[cfg(not(any(target_os = "macos", windows)))]
-mod platform {
-    use super::*;
-
-    pub(crate) fn available() -> bool {
-        false
-    }
-
-    pub(crate) struct Layer {
-        pub surface: usize,
-        pub rect: CellRect,
-        pub pixels: Vec<u32>,
-    }
-
-    pub(crate) struct Backend;
-
-    impl Backend {
-        pub(crate) fn new() -> Option<Self> {
-            None
-        }
-        pub(crate) fn set_displays(&mut self, _: &[DisplayInfo]) {}
-        pub(crate) fn regions(&self, _: CellRect, _: f64) -> Vec<(usize, CellRect)> {
-            Vec::new()
-        }
-        pub(crate) fn present(&mut self, _: f64, _: Vec<Layer>) {}
-        pub(crate) fn hide(&mut self) {}
-        pub(crate) fn wait_frame(&mut self, _: Instant) {}
-    }
-}
 
 #[cfg(test)]
 mod tests {

@@ -75,7 +75,7 @@ export function readKeyboardMapping(keyboard: KeyboardMapping, platform: 'mac'|'
 }
 export function usePreferences(): PrefsApi {
   const state = useAgent();
-  const [prefs,setPrefs] = useState(DEFAULT_PREFS);
+  const [prefs,setPrefs] = useState(() => state.boot?.platform === 'linux' ? {...DEFAULT_PREFS,pasteAsFile:false} : DEFAULT_PREFS);
   const [presentation,setPresentation] = useState(readPresentation);
   const [transform,setTransform] = useState<InputTransform|null>(null);
   // The keymap is editable only once prefs show the loaded transform: the
@@ -86,7 +86,7 @@ export function usePreferences(): PrefsApi {
   const busy = useRef(false), queued = useRef<Prefs|null>(null), committed = useRef(prefs), latest = useRef(prefs);
   latest.current = prefs;
   const local = state.localPreferences;
-  const platform = state.boot?.platform === 'windows' ? 'win' : 'mac';
+  const platform = state.boot?.platform === 'linux' || state.boot?.platform === 'windows' ? 'win' : 'mac';
   useEffect(()=>{
     void api.group().then(group=>setTransform(group.members.find(m=>m.is_self)?.input_transform??null)).catch(()=>{});
     const refresh = () => {void Promise.allSettled([agent.query('launch',api.launchAtLoginStatus),agent.query('fileProvider',api.fileProviderStatus)]);};
@@ -173,6 +173,7 @@ export function usePreferences(): PrefsApi {
     finally{busy.current=false;setPending(false);const follow=queued.current;queued.current=null;if(follow)void save(follow);}
   };
   return{prefs,pending,launchStatus:state.launch,canEdit: key => {
+      if(key==='pasteAsFile' && state.boot?.platform==='linux')return local!==null && state.boot.nautilus_scripts===true;
       if(['pasteAsFile','language','showInMenuBar','confirmQuit','notificationLevel','logLevel','logMaxMb','theme','accent'].includes(key))return local!==null;
       if(['keymap','scrollInvert'].includes(key))return shownTransform!==null;
       if(['pollLimit','pointerGain','keepAwake','pointerTrail','touchpadInject','nativeMultifinger','macScrollFeel','forwardWheelByLines','forwardInjectedInput','takeForegroundOnLeave','quickerCompat','syncUnlock','escStop'].includes(key)||key.startsWith('sc-'))return state.input!==null;

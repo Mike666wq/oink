@@ -129,6 +129,11 @@ impl Location {
                 if mac::volume_uuid(&self.original)? != self.native.volume_uuid {
                     return Err(unavailable(Unavailable::Permission));
                 }
+                #[cfg(target_os = "linux")]
+                if current.identity[0] != self.fingerprint.identity[0] || self.original.canonicalize()? != self.original
+                {
+                    return Err(unavailable(Unavailable::Permission));
+                }
                 #[cfg(windows)]
                 if windows::volume(&self.original)? != self.volume {
                     return Err(unavailable(Unavailable::Permission));
@@ -143,13 +148,37 @@ impl Location {
         let path = self.native.resolve(self)?;
         #[cfg(windows)]
         let path = windows::resolve(&self.volume, self.fingerprint.identity[1])?;
-        #[cfg(not(any(target_os = "macos", windows)))]
+        #[cfg(target_os = "linux")]
+        let path = self.resolve_sibling()?;
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         let path = self.path.clone();
         let current = local::inspect(&path)?;
         if !self.matches(&path, &current)? {
             return Err(unavailable(Unavailable::NoSuchItem));
         }
         path.canonicalize()
+    }
+    // Linux has no unprivileged volume-wide open-by-ID. Restrict rename
+    // recovery to the same directory, and never traverse sibling links.
+    #[cfg(target_os = "linux")]
+    fn resolve_sibling(&self) -> io::Result<PathBuf> {
+        use std::os::unix::fs::DirEntryExt;
+        let parent = self.path.parent().ok_or_else(|| unavailable(Unavailable::Permission))?;
+        if parent.canonicalize()? != parent {
+            return Err(unavailable(Unavailable::Permission));
+        }
+        for entry in fs::read_dir(parent)? {
+            let entry = entry?;
+            if entry.ino() != self.fingerprint.identity[1] {
+                continue;
+            }
+            let path = entry.path();
+            let current = local::inspect(&path)?;
+            if self.matches(&path, &current)? {
+                return Ok(path);
+            }
+        }
+        Err(unavailable(Unavailable::NoSuchItem))
     }
     pub fn refresh(&self, path: &Path) -> io::Result<Self> {
         let mut location = Self::capture(path)?;

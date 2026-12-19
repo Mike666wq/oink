@@ -37,6 +37,7 @@ pub enum ClipPlatform {
     Windows,
     /// An open wire platform without a native reconstruction contract here.
     Unknown,
+    Linux,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

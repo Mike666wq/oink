@@ -65,6 +65,7 @@ impl NativeFormat {
     pub fn platform(&self) -> ClipPlatform {
         match self {
             Self::Mac(_) => ClipPlatform::Mac,
+            Self::Unknown(name) if name.starts_with("linux-mime:") => ClipPlatform::Linux,
             Self::Unknown(_) => ClipPlatform::Unknown,
             _ => ClipPlatform::Windows,
         }

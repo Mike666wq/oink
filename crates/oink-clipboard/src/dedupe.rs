@@ -41,6 +41,7 @@ pub use oink_foundation::clipboard_marker::{MARKER_APPLE as MARKER_MAC, MARKER_B
 pub fn is_marker(format: &NativeFormat) -> bool {
     match format {
         NativeFormat::Mac(name) => name == MARKER_MAC,
+        NativeFormat::Unknown(name) => name == "linux-mime:application/x-oink-clip-id",
         NativeFormat::WindowsRegistered(name) => name.eq_ignore_ascii_case(MARKER_WINDOWS),
         _ => false,
     }

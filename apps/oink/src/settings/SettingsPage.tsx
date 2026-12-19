@@ -73,9 +73,9 @@ const formatSize = (b: number) => {
     }
     return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`;
 };
-export function SettingsPage({ open, platform, api, capsIme, query, jump, onActive, version, perms, onGrant, onOpenPermissionSettings, onLog, onAbout, onBlocklist, layoutProfiles, onOnboarding, autoUnlockFixture, }: {
+export function SettingsPage({ open, platform: os, api, capsIme, query, jump, onActive, version, perms, onGrant, onOpenPermissionSettings, onLog, onAbout, onBlocklist, layoutProfiles, onOnboarding, autoUnlockFixture, }: {
     open: boolean;
-    platform: Platform;
+    platform: Platform | 'linux';
     api: PrefsApi;
     capsIme: boolean | null;
     query: string;
@@ -98,6 +98,7 @@ export function SettingsPage({ open, platform, api, capsIme, query, jump, onActi
     /** Development fixture input; when present no local backend is queried. */
     autoUnlockFixture?: AutoUnlockStatus;
 }) {
+    const platform = os === 'linux' ? 'win' : os;
     const { prefs, set } = api;
     const [logDraft,setLogDraft] = useState(prefs.logMaxMb);
     useEffect(()=>setLogDraft(prefs.logMaxMb),[prefs.logMaxMb]);
@@ -122,9 +123,9 @@ export function SettingsPage({ open, platform, api, capsIme, query, jump, onActi
             toast.danger({ title: tr('无法更改「{0}」', label), description: e instanceof LayoutProfileFailure ? profileErrorText(e.problem) : tr('不可用') });
         } finally { setSyncPending(false); }
     };
-    const shortcuts = [...SHORTCUTS.filter(s => !s.only || s.only === platform), ...deviceShortcuts(agentState.input?.hotkeys ?? [], agentState.cards?.cards ?? [])];
-    const sections = sectionsFor(platform, shortcuts).map(s => ({ ...s, items: s.items.filter(applicable) }));
-    const found = searchSections(platform, query, shortcuts);
+    const shortcuts = [...SHORTCUTS.filter(s => !s.only || s.only === os), ...deviceShortcuts(agentState.input?.hotkeys ?? [], agentState.cards?.cards ?? [])];
+    const sections = sectionsFor(os, shortcuts).map(s => ({ ...s, items: s.items.filter(applicable) }));
+    const found = searchSections(os, query, shortcuts);
     const shown = sections.filter((s) => {
         const keep = found.get(s.id);
         return keep === 'all' || (keep && s.items.some(i => keep.has(i.id)));
@@ -170,7 +171,7 @@ export function SettingsPage({ open, platform, api, capsIme, query, jump, onActi
         if (jump.item)
             setFlash({ id: jump.item, n: jump.n });
     }, [jump?.n]);
-    const grant = useGrant(onGrant, onOpenPermissionSettings);
+    const grant = useGrant(onGrant, os === 'linux' ? undefined : onOpenPermissionSettings);
     useEffect(()=>{
         if(!open) return;
         let active=true;
@@ -510,7 +511,7 @@ export function SettingsPage({ open, platform, api, capsIme, query, jump, onActi
         }
         if (item.id.startsWith('perm-')) {
             const id = item.id.slice(5) as PermissionId;
-            return { desc: id === 'network' ? tr('系统设置 › 隐私与安全性 › 本地网络') : id === 'input' && perms.accessibility === 'granted' && perms.input === 'granted' ? tr('辅助功能已包含输入监控，无需重复授权') : undefined,
+            return { desc: id === 'network' ? tr('系统设置 › 隐私与安全性 › 本地网络') : os === 'mac' && id === 'input' && perms.accessibility === 'granted' && perms.input === 'granted' ? tr('辅助功能已包含输入监控，无需重复授权') : undefined,
                 node: <PermissionControl id={id} state={perms[id]} grant={grant}/> };
         }
         return { node: null };

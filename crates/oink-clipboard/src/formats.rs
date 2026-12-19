@@ -36,7 +36,7 @@ fn name_matches(platform: ClipPlatform, a: &str, b: &str) -> bool {
     match platform {
         ClipPlatform::Mac => a == b,
         ClipPlatform::Windows => a.eq_ignore_ascii_case(b),
-        ClipPlatform::Unknown => false,
+        ClipPlatform::Linux | ClipPlatform::Unknown => false,
     }
 }
 fn canonical_marker(platform: ClipPlatform, name: &str) -> Option<&'static str> {
@@ -51,7 +51,7 @@ fn canonical_marker(platform: ClipPlatform, name: &str) -> Option<&'static str> 
     let names = match platform {
         ClipPlatform::Mac => MAC_MARKERS,
         ClipPlatform::Windows => WIN_MARKERS,
-        ClipPlatform::Unknown => return None,
+        ClipPlatform::Linux | ClipPlatform::Unknown => return None,
     };
     names.iter().copied().find(|n| name_matches(platform, n, name))
 }
@@ -96,7 +96,7 @@ pub fn for_platform(items: &[ClipData], target: ClipPlatform, sensitivity: Sensi
                         out.push(custom(target, n, vec![0; 4]));
                     }
                 }
-                ClipPlatform::Unknown => {}
+                ClipPlatform::Linux | ClipPlatform::Unknown => {}
             }
         } else if let Some(mapping) = CROSS_PLATFORM_MAPPINGS
             .iter()

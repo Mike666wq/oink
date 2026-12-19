@@ -24,7 +24,11 @@ pub mod dsp;
 pub mod forward_volume;
 mod handoff;
 mod levels;
+#[cfg(target_os = "linux")]
+mod linux;
 pub use levels::{CaptureLevels, SampleLevels};
+#[cfg(target_os = "linux")]
+pub use linux::Capture;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -257,14 +261,16 @@ pub fn capture_capability() -> &'static str {
         "core_audio_tap_14_2"
     } else if cfg!(windows) {
         "wasapi_endpoint_loopback_journaled_mute_driver_dependent"
+    } else if cfg!(target_os = "linux") {
+        "pipewire_sink_monitor"
     } else {
         "unsupported"
     }
 }
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 #[derive(Debug)]
 pub struct Capture;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 impl Capture {
     pub fn info(&self) -> CaptureInfo {
         CaptureInfo::default()
@@ -406,6 +412,12 @@ pub mod idle;
 pub mod pull_test_support;
 
 /// Read the source endpoint format without opening a capture or playback stream.
+#[cfg(target_os = "linux")]
+pub fn capture_sample_rate() -> Result<u32, String> {
+    // PipeWire negotiates the hardware conversion for the monitor stream.
+    Ok(linux::RATE)
+}
+#[cfg(not(target_os = "linux"))]
 pub fn capture_sample_rate() -> Result<u32, String> {
     use cpal::traits::{DeviceTrait, HostTrait};
     cpal::default_host()

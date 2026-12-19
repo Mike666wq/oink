@@ -16,6 +16,7 @@ pub mod handoff_timing;
 pub mod id;
 pub mod input;
 pub mod input_transform;
+pub mod locale;
 pub mod logging;
 pub mod panel_policy;
 pub mod paths;

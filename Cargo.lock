@@ -1541,6 +1541,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gethostname"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+dependencies = [
+ "rustix 1.1.5",
+ "windows-link",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3172,6 +3182,7 @@ dependencies = [
  "oink-display",
  "oink-foundation",
  "oink-input",
+ "oink-linux",
  "oink-locator",
  "oink-network",
  "oink-protocol",
@@ -3251,6 +3262,7 @@ dependencies = [
  "block2",
  "dispatch2",
  "getrandom 0.3.4",
+ "icu_normalizer",
  "image",
  "libc",
  "objc2",
@@ -3261,6 +3273,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-image-io",
  "oink-foundation",
+ "oink-linux",
  "oink-protocol",
  "png 0.18.1",
  "serde",
@@ -3300,6 +3313,9 @@ name = "oink-display"
 version = "0.3.7"
 dependencies = [
  "block2",
+ "gdk-pixbuf",
+ "gio",
+ "glib",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
@@ -3307,6 +3323,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-image-io",
  "oink-foundation",
+ "oink-linux",
  "proptest",
  "serde",
  "serde_json",
@@ -3339,6 +3356,7 @@ name = "oink-input"
 version = "0.3.7"
 dependencies = [
  "crossbeam-queue",
+ "dbus",
  "libc",
  "objc2",
  "objc2-app-kit",
@@ -3346,6 +3364,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "oink-foundation",
+ "oink-linux",
  "oink-routing",
  "oink-winsvc",
  "serde",
@@ -3357,9 +3376,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "oink-linux"
+version = "0.3.7"
+dependencies = [
+ "dbus",
+ "libc",
+ "oink-foundation",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "oink-locator"
 version = "0.3.7"
 dependencies = [
+ "bytemuck",
+ "cairo-rs",
+ "dbus",
  "libc",
  "objc2",
  "objc2-app-kit",
@@ -3370,9 +3404,12 @@ dependencies = [
  "oink-display",
  "oink-foundation",
  "oink-routing",
+ "pango",
+ "pangocairo",
  "tracing",
  "tracing-subscriber",
  "windows",
+ "x11rb",
 ]
 
 [[package]]
@@ -3387,7 +3424,7 @@ dependencies = [
  "crossbeam-queue",
  "ed25519-dalek",
  "fs2",
- "gethostname",
+ "gethostname 0.5.0",
  "hkdf",
  "hmac",
  "if-addrs 0.13.4",
@@ -3643,6 +3680,32 @@ dependencies = [
  "glib-sys",
  "gobject-sys",
  "libc",
+ "system-deps",
+]
+
+[[package]]
+name = "pangocairo"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57036589a9cfcacf83f9e606d15813fc6bf03f0e9e69aa2b5e3bb85af86b38a5"
+dependencies = [
+ "cairo-rs",
+ "glib",
+ "libc",
+ "pango",
+ "pangocairo-sys",
+]
+
+[[package]]
+name = "pangocairo-sys"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc3c8ff676a37e7a72ec1d5fc029f91c407278083d2752784ff9f5188c108833"
+dependencies = [
+ "cairo-sys-rs",
+ "glib-sys",
+ "libc",
+ "pango-sys",
  "system-deps",
 ]
 
@@ -6829,6 +6892,23 @@ dependencies = [
  "once_cell",
  "pkg-config",
 ]
+
+[[package]]
+name = "x11rb"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9993aa5be5a26815fe2c3eacfc1fde061fc1a1f094bf1ad2a18bf9c495dd7414"
+dependencies = [
+ "gethostname 1.1.0",
+ "rustix 1.1.5",
+ "x11rb-protocol",
+]
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
 name = "x509-cert"

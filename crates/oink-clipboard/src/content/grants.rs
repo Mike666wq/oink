@@ -1046,7 +1046,14 @@ fn resolve(grant: &Grant, id: NodeId) -> io::Result<(PathBuf, local::Fingerprint
         }
         return Ok((path, node.location.fingerprint.clone()));
     }
-    let path = node.location.resolve()?;
+    let path = node.location.resolve();
+    // A missing descendant may have moved out of scope. Linux cannot prove
+    // containment beyond the saved directory, so deny the stale capability.
+    #[cfg(target_os = "linux")]
+    if id.0 != node.root && path.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+        return Err(unavailable(Unavailable::Permission));
+    }
+    let path = path?;
     let root = &grant.nodes[&node.root];
     let root_path = match node.location.followed.last() {
         Some(guard) => guard.target().to_path_buf(),

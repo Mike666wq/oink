@@ -245,7 +245,16 @@ fn thread_info() -> (u64, u8, i32) {
             (id, (pthread_main_np() != 0) as u8, -1)
         }
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn gettid() -> i32;
+        }
+        // SAFETY: glibc gettid takes no arguments and returns the calling task ID.
+        let tid = unsafe { gettid() } as u32;
+        (u64::from(tid), u8::from(tid == std::process::id()), -1)
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         (0, 0, -1)
     }

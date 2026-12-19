@@ -35,6 +35,8 @@ pub mod diagnostics;
 pub mod display_power;
 pub mod gesture_trace;
 pub mod jitter;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod native_lifecycle;
@@ -312,8 +314,8 @@ pub trait InputBackend: Send + Sync {
     /// Injected events wake displays and reset idle time. Windows SendInput already
     /// counts as activity; macOS separately declares activity, at most once per second.
     fn inject(&self, event: &InjectEvent) -> Result<(), InputError>;
-    /// Explicit Windows session lock, called on the ordered injection worker.
-    /// Other platforms refuse; this must never fall back to synthetic keys.
+    /// Explicit session lock on supported desktops, called on the ordered injection worker.
+    /// Never fall back to synthetic keys.
     fn lock_workstation(&self) -> Result<(), InputError> {
         Err(InputError::Unsupported)
     }
@@ -442,6 +444,8 @@ pub fn platform_backend() -> Result<Box<dyn InputBackend>, InputError> {
     return macos::backend();
     #[cfg(windows)]
     return windows::backend();
+    #[cfg(target_os = "linux")]
+    return linux::backend();
     #[allow(unreachable_code)]
     Err(InputError::Unsupported)
 }

@@ -324,7 +324,13 @@ fn normalized_name(value: &str) -> String {
             value.into()
         }
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        icu_normalizer::ComposingNormalizer::new_nfc()
+            .normalize(value)
+            .into_owned()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         value.into()
     }

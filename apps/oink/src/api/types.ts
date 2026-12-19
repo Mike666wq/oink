@@ -381,6 +381,7 @@ export interface LaunchAtLoginStatus {
 
 export interface BootInfo {
   open_update_failure?: boolean;
+  nautilus_scripts?: boolean;
   build: string | null;
   /** "agent": connected to the backend; "none": backend unavailable. */
   backend: "agent" | "none";

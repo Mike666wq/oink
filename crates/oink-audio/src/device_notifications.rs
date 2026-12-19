@@ -85,6 +85,8 @@ pub fn generation() -> u64 {
     {
         #[cfg(windows)]
         windows::start();
+        #[cfg(target_os = "linux")]
+        crate::linux::start_monitor();
         GENERATION.load(Ordering::Acquire)
     }
 }

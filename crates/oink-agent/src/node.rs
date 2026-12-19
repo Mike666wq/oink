@@ -130,7 +130,8 @@ impl NodeOptions {
             // macOS、Windows backend 都把系统的自动重复作为再一次按下上报（重复只在源机产生），
             // 都支持在截获回调里切换模式。
             mode_switch_in_callback: true,
-            capture_reports_key_repeat: true,
+            // EIS delivers physical transitions, without compositor-generated repeat.
+            capture_reports_key_repeat: !cfg!(target_os = "linux"),
             cursor_trail: true,
         })
     }
@@ -346,6 +347,11 @@ impl Node {
         let data_dir = opts.net.data_dir.clone();
         let mut config = AgentConfig::load_from_with_device_name(&data_dir, opts.net.device_name.clone())
             .context("load backend settings")?;
+        #[cfg(target_os = "linux")]
+        if native_services && !config.settings_path().try_exists()? {
+            // A PipeWire monitor cannot mute a physical output without changing system settings.
+            config.update(|settings| settings.audio.keep_local_playback = true)?;
+        }
         if let Some(name) = &config.settings.device_name {
             opts.net.device_name = name.clone();
         }

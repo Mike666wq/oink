@@ -161,6 +161,12 @@ impl Batch {
                 followed: inherited.to_vec(),
             }));
         }
+        // A nested external directory link would recursively expose an unrelated
+        // tree. Linux supports explicit roots and followed regular files only.
+        #[cfg(target_os = "linux")]
+        if fingerprint.directory && logical.len() > 1 {
+            return Ok(None);
+        }
         let mut followed = inherited.to_vec();
         followed.push(Followed {
             source: path.into(),

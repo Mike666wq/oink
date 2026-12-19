@@ -104,7 +104,15 @@ fn detect_local_os_version() -> String {
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        std::env::consts::OS.into()
+        std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|data| {
+                data.lines().find_map(|line| {
+                    line.strip_prefix("PRETTY_NAME=")
+                        .map(|name| name.trim_matches('"').to_string())
+                })
+            })
+            .unwrap_or_else(|| std::env::consts::OS.into())
     }
 }
 
@@ -341,7 +349,8 @@ fn platform_permission_kinds(os: Os, macos_major: i64) -> &'static [PermissionKi
         Os::Macos if macos_major >= 15 => &[Accessibility, InputMonitoring, LocalNetwork, Microphone],
         Os::Macos => &[Accessibility, InputMonitoring, Microphone],
         Os::Windows => &[Firewall, SystemService, Microphone],
-        Os::Linux | Os::Other => &[],
+        Os::Linux => &[Accessibility, InputMonitoring],
+        Os::Other => &[],
     }
 }
 
@@ -1804,6 +1813,12 @@ impl AgentApi for Node {
     }
 
     fn request_permission(&self, kind: PermissionKind) -> ApiResult<()> {
+        #[cfg(target_os = "linux")]
+        if self.inner.native_services && matches!(kind, PermissionKind::Accessibility | PermissionKind::InputMonitoring)
+        {
+            oink_linux::portal::Portal::global().request_access();
+            return Ok(());
+        }
         let (os, major) = local_permission_platform();
         if permission_settings_target(kind, os, major).is_none() {
             return Err(ApiError::Unsupported {
@@ -1874,6 +1889,12 @@ impl AgentApi for Node {
     }
 
     fn open_permission_settings(&self, kind: PermissionKind) -> ApiResult<()> {
+        #[cfg(target_os = "linux")]
+        if self.inner.native_services && matches!(kind, PermissionKind::Accessibility | PermissionKind::InputMonitoring)
+        {
+            oink_linux::portal::Portal::global().request_access();
+            return Ok(());
+        }
         let (os, major) = local_permission_platform();
         let Some(url) = permission_settings_target(kind, os, major) else {
             return Err(ApiError::Unsupported {
@@ -2234,9 +2255,11 @@ mod permission_tests {
                 &[Accessibility, InputMonitoring, LocalNetwork, Microphone]
             );
         }
-        for os in [Os::Linux, Os::Other] {
-            assert!(platform_permission_kinds(os, 0).is_empty());
-        }
+        assert_eq!(
+            platform_permission_kinds(Os::Linux, 0),
+            &[Accessibility, InputMonitoring]
+        );
+        assert!(platform_permission_kinds(Os::Other, 0).is_empty());
     }
 
     #[test]

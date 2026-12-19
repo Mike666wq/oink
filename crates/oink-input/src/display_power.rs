@@ -226,7 +226,89 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+mod platform {
+    use super::InputError;
+    use dbus::blocking::{Connection, stdintf::org_freedesktop_dbus::Properties};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicI32, Ordering},
+        mpsc,
+    };
+    use std::time::Duration;
+
+    const DISPLAY: &str = "org.gnome.Mutter.DisplayConfig";
+    const PATH: &str = "/org/gnome/Mutter/DisplayConfig";
+    const UNKNOWN: i32 = -1;
+
+    #[derive(Debug)]
+    pub(super) struct Monitor {
+        mode: Arc<AtomicI32>,
+        // Dropping the last sender ends the worker, even during reconnect.
+        _lifetime: mpsc::Sender<()>,
+    }
+
+    fn asleep(mode: i32) -> Option<bool> {
+        match mode {
+            0 => Some(false),
+            1..=3 => Some(true), // standby, suspend, off
+            _ => None,           // unsupported (-1), missing, or unrecognized
+        }
+    }
+
+    impl Monitor {
+        pub(super) fn new() -> Result<Self, InputError> {
+            let mode = Arc::new(AtomicI32::new(UNKNOWN));
+            let sample = mode.clone();
+            let (lifetime, stop) = mpsc::channel();
+            std::thread::Builder::new()
+                .name("oink-display-power".into())
+                .spawn(move || {
+                    let mut connection = None;
+                    loop {
+                        if connection.is_none() {
+                            connection = Connection::new_session().ok();
+                        }
+                        let value = connection.as_ref().and_then(|bus| {
+                            bus.with_proxy(DISPLAY, PATH, Duration::from_millis(750))
+                                .get::<i32>(DISPLAY, "PowerSaveMode")
+                                .ok()
+                        });
+                        sample.store(value.unwrap_or(UNKNOWN), Ordering::Release);
+                        let interval = if value.is_some() {
+                            Duration::from_millis(250)
+                        } else {
+                            connection = None;
+                            Duration::from_secs(5)
+                        };
+                        if !matches!(stop.recv_timeout(interval), Err(mpsc::RecvTimeoutError::Timeout)) {
+                            break;
+                        }
+                    }
+                })
+                .map_err(|error| InputError::Platform(error.to_string()))?;
+            Ok(Self {
+                mode,
+                _lifetime: lifetime,
+            })
+        }
+        pub(super) fn sample(&self) -> Option<bool> {
+            asleep(self.mode.load(Ordering::Acquire))
+        }
+    }
+
+    #[test]
+    fn mutter_dpms_only_recognizes_defined_modes() {
+        assert_eq!(asleep(-1), None);
+        assert_eq!(asleep(0), Some(false));
+        for mode in 1..=3 {
+            assert_eq!(asleep(mode), Some(true));
+        }
+        assert_eq!(asleep(4), None);
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod platform {
     use super::InputError;
     #[derive(Debug)]

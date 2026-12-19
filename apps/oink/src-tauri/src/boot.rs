@@ -9,12 +9,16 @@ pub struct BootInfo {
     pub version: &'static str,
     pub build: Option<String>,
     pub open_update_failure: bool,
+    #[cfg(target_os = "linux")]
+    pub nautilus_scripts: bool,
 }
 
 impl BootInfo {
     pub fn new(connected: bool) -> Self {
         Self {
             open_update_failure: false,
+            #[cfg(target_os = "linux")]
+            nautilus_scripts: oink_agent::paste_file::nautilus::available(),
             backend: if connected { "agent" } else { "none" },
             platform: if cfg!(target_os = "macos") {
                 "macos"

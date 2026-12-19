@@ -66,7 +66,7 @@ fn enqueue(app: &AppHandle, request: WindowRequest) {
                 WindowRequest::Normal(view, _, reply) => (*view, reply.take()),
                 WindowRequest::Panel(_) => (View::Panel, None),
             };
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             let result = execute_request(&handle, request);
             #[cfg(target_os = "macos")]
             let result = {
@@ -172,9 +172,10 @@ pub fn shell_resize_panel(app: AppHandle, window: tauri::WebviewWindow, width: f
         };
         #[cfg(target_os = "macos")]
         crate::panel_macos::resize(&window, rect);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Some(panel) = app.get_webview_window("panel") {
             let _ = panel.set_size(tauri::PhysicalSize::new(rect.width, rect.height));
+            #[cfg(windows)]
             let _ = panel.set_position(tauri::PhysicalPosition::new(rect.x, rect.y));
         }
     });
@@ -241,6 +242,12 @@ fn create_or_close_panel(app: &AppHandle, anchor: PanelAnchor) -> tauri::Result<
                 window.set_position(tauri::PhysicalPosition::new(rect.x, rect.y))?;
                 window.set_size(tauri::PhysicalSize::new(rect.width, rect.height))?;
                 show_windows(&window, OpenTrigger::Tray.activation())
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let _ = handle;
+                window.set_size(tauri::PhysicalSize::new(rect.width, rect.height))?;
+                window.show()
             }
         })
     });
@@ -361,7 +368,7 @@ fn create_normal(app: &AppHandle, view: View) -> tauri::Result<()> {
         } else {
             builder
         };
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let builder = if view == View::Main {
             builder.min_inner_size(820.0 + gutter * 2.0, 560.0 + gutter * 2.0)
         } else {
@@ -375,7 +382,7 @@ fn create_normal(app: &AppHandle, view: View) -> tauri::Result<()> {
             // native control bounds via shell_titlebar_center: this inset alone
             // produces different visible centres on macOS 14 and 26.
             .traffic_light_position(tauri::LogicalPosition::new(18.0 + gutter, 24.0 + gutter));
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let builder = builder.decorations(view == View::About).shadow(view != View::Main);
         #[cfg(windows)]
         let builder = if view == View::Main {
@@ -413,7 +420,7 @@ fn create_normal(app: &AppHandle, view: View) -> tauri::Result<()> {
         tracing::info!(view = label, "product window prepared");
         #[cfg(windows)]
         return finish_normal_windows(app, window, created, created && view == View::Main);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let reveal = {
                 let shell = app.state::<Shell>();
@@ -559,6 +566,11 @@ fn focus_window(window: &tauri::WebviewWindow) -> tauri::Result<()> {
         Ok(())
     }
     #[cfg(not(windows))]
+    window.set_focus()
+}
+
+#[cfg(target_os = "linux")]
+fn focus_window(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     window.set_focus()
 }
 

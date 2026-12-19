@@ -1,9 +1,9 @@
-//! The UI starts the Windows backend once, then follows one IPC subscription.
+//! The UI starts the Windows or Linux backend once, then follows one IPC subscription.
 //! Ending that subscription ends the UI; this module never restarts a crashed backend.
 use oink_agent::ipc::ServiceInfo;
 use oink_agent::remote::{EventsEnd, RemoteApi};
 use std::path::Path;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::process::Command;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -43,7 +43,7 @@ impl Startup {
     pub(crate) fn ready(&self) -> bool {
         matches!(*self.0.borrow(), Phase::Finished(Ok(())))
     }
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     pub(crate) fn finish(&self, result: Result<(), String>) {
         self.0.send_replace(Phase::Finished(result));
     }
@@ -176,6 +176,14 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 pub fn dispatch_args() -> Option<ExitCode> {
     let arg = std::env::args().nth(1)?;
     match arg.as_str() {
+        #[cfg(target_os = "linux")]
+        "--paste-as-file" => Some(match oink_agent::paste_file::nautilus::invoke() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("Oink Paste as File: {error}");
+                ExitCode::FAILURE
+            }
+        }),
         #[cfg(windows)]
         oink_agent::backend::REOPEN_FLAG => {
             let result = wait_previous_pair(&oink_foundation::paths::data_dir()).and_then(|()| {
@@ -198,7 +206,7 @@ pub fn dispatch_args() -> Option<ExitCode> {
                 }
             })
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         SERVICE_ARG => {
             oink_agent::logs::init_service();
             Some(ExitCode::from(oink_agent::host::run_service()))
@@ -272,6 +280,40 @@ pub fn start_once(api: &RemoteApi, waiting: impl FnMut(String)) -> Result<(), St
             Ok(_) => {}
             Err(error) if api.build_mismatch() => return Err(error.to_string()),
             Err(_) => {}
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn start_linux(api: &RemoteApi) -> Result<(), String> {
+    // Use the service role of this exact executable, including in single-binary installs.
+    let mut child = match oink_agent::instance::is_running(api.data_dir()) {
+        Some(true) => None,
+        Some(false) => {
+            let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+            command.arg(SERVICE_ARG).env_remove(oink_autostart::LOGIN_LAUNCH_ENV);
+            Some(oink_agent::backend::launch::spawn_detached(&mut command).map_err(|e| e.to_string())?)
+        }
+        None => return Err("backend_ownership_unavailable".into()),
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(process) = &mut child
+            && let Some(status) = process.try_wait().map_err(|e| e.to_string())?
+        {
+            return Err(format!("backend_exited:{status}"));
+        }
+        if check_backend_ownership(api.data_dir()).is_ok() {
+            api.reset_connections();
+            match api.hello_with_timeout(Duration::from_millis(250)) {
+                Ok(info) if child.as_ref().is_none_or(|p| p.id() == info.pid) => return Ok(()),
+                Err(error) if api.build_mismatch() => return Err(error.to_string()),
+                _ => {}
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err("backend_start_timeout".into());
         }
         std::thread::sleep(Duration::from_millis(100));
     }

@@ -346,7 +346,7 @@ pub fn reopen() -> ApiResult<()> {
         })?;
         Ok(())
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         if crate::instance::is_ui_running(&oink_foundation::paths::data_dir()) != Some(true) {
             return Err(ApiError::Unavailable {
@@ -356,7 +356,7 @@ pub fn reopen() -> ApiResult<()> {
         node.emit(ApiEvent::ReopenOink);
         Ok(())
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         let _ = node;
         Err(ApiError::Unsupported {

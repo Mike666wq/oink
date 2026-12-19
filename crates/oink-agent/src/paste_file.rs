@@ -1,10 +1,14 @@
 //! Local shell integration; clipboard selection/conversion lives in oink-clipboard.
 use crate::config::{Settings, UiLanguage};
+#[cfg(any(windows, target_os = "macos"))]
+use std::process::Command;
 use std::{
     io,
     path::{Path, PathBuf},
-    process::Command,
 };
+
+#[cfg(target_os = "linux")]
+pub mod nautilus;
 
 pub fn language(value: UiLanguage) -> &'static str {
     #[cfg(target_os = "macos")]
@@ -43,6 +47,9 @@ pub fn language(value: UiLanguage) -> &'static str {
     }
     #[cfg(windows)]
     let system = preferred_language();
+    // Linux 移植：从环境变量读取首选界面语言。
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let system = oink_foundation::locale::system_language();
     match value.resolve(&system) {
         UiLanguage::SimplifiedChinese => "zh-Hans",
         UiLanguage::Japanese => "ja",
@@ -58,6 +65,7 @@ pub fn title(language: &str) -> &'static str {
         _ => "Paste as File",
     }
 }
+#[cfg(any(windows, target_os = "macos"))]
 fn checked(command: &mut Command) -> io::Result<std::process::Output> {
     #[cfg(windows)]
     {
@@ -74,6 +82,9 @@ fn checked(command: &mut Command) -> io::Result<std::process::Output> {
 /// Only a packaged backend registers shell hooks. Developer/isolated CLI runs
 /// may invoke save directly and never replace the installed app's registration.
 pub(crate) fn apply(settings: &Settings) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    nautilus::apply(settings.paste_as_file)?;
+    #[cfg(any(windows, target_os = "macos"))]
     let exe = std::env::current_exe()?;
     #[cfg(target_os = "macos")]
     {
@@ -344,9 +355,19 @@ pub fn save(destination: &Path, settings: &Settings) -> anyhow::Result<Vec<PathB
     let provider = captured
         .content
         .ok_or_else(|| io::Error::other("native clipboard provider unavailable"))?;
-    if oink_clipboard::paste_file::select(&provider.inventory()).is_none() {
+    let selection = oink_clipboard::paste_file::select(&provider.inventory());
+    if selection.is_none() {
         return Ok(vec![]);
     }
+    // Nautilus already provides file and directory paste. This action is for
+    // clipboard bytes only, so a URI list cannot trigger recursive file copies.
+    #[cfg(target_os = "linux")]
+    if matches!(selection, Some(oink_clipboard::paste_file::Selection::Files)) {
+        return Ok(vec![]);
+    }
+    #[cfg(target_os = "linux")]
+    let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    #[cfg(not(target_os = "linux"))]
     let now = time::OffsetDateTime::now_local()?;
     let timestamp = now.format(time::macros::format_description!(
         "[year]-[month]-[day] [hour].[minute].[second]"

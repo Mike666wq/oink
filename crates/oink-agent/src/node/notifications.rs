@@ -856,6 +856,10 @@ fn system_language() -> String {
         .firstObject()
         .map_or_else(String::new, |s| s.to_string())
 }
+#[cfg(not(any(target_os = "macos", windows)))]
+fn system_language() -> String {
+    oink_foundation::locale::system_language()
+}
 #[cfg(windows)]
 fn system_language() -> String {
     use windows::{

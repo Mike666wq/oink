@@ -1,8 +1,8 @@
-//! Tauri IPC client: main window, and the Windows tray.
+//! Tauri IPC client: main window, and the Windows/Linux tray.
 use std::sync::{Arc, Mutex};
 
 use oink_agent::api::{self, AgentApi, ApiError, ApiEvent, Reply, Request};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, State};
 
@@ -144,7 +144,7 @@ fn hand_off_to_running_ui(api: &RemoteApi, launched_at_login: bool) -> bool {
 }
 
 /// Explicit product quit stops sharing; closing the UI never does.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn quit_app(app: &AppHandle) {
     let remote = app.state::<Backend>().remote.clone();
     if let Some(remote) = remote {
@@ -377,7 +377,7 @@ pub fn run() {
             boot,
             update_window: Arc::new(crate::update_window::Owner::default()),
             update_follow: crate::update_window::Follow::default(),
-            startup: crate::service::Startup::new(cfg!(windows)),
+            startup: crate::service::Startup::new(cfg!(any(windows, target_os = "linux"))),
             remote: remote_api,
             capture: Mutex::new(Some(oink_agent::telemetry::UiCapture::new(
                 oink_foundation::paths::data_dir(),
@@ -464,7 +464,7 @@ pub fn run() {
                 std::env::args().any(|arg| arg == "--background" || arg == oink_agent::native_controls::ARGUMENT),
             ), oink_agent::update::presentation::outcome(&oink_foundation::paths::data_dir(),
                 option_env!("OINK_RELEASE_BUILD").and_then(|s|s.parse().ok()).unwrap_or(0)));
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             {
                 // One watch follows the process lifetime. A closed WebView must
                 // not leave a pending native IPC invocation for each reopening.
@@ -479,6 +479,7 @@ pub fn run() {
                         previous = Some(next);
                     }
                 });
+                #[cfg(windows)]
                 crate::foreground_windows::install(&handle);
                 setup_tray(&handle)?;
             }
@@ -524,6 +525,15 @@ pub fn run() {
                             }
                         }
                     }
+                    #[cfg(target_os = "linux")]
+                    if let Err(error) = crate::service::start_linux(&remote) {
+                        tracing::error!(%error, "backend startup failed");
+                        connected.state::<Backend>().startup.finish(Err(error));
+                        if show_at_start {
+                            show_main(&connected);
+                        }
+                        return;
+                    }
                     // State the native shell keeps outside the WebViews.
                     let seed = || {
                         #[cfg(windows)]
@@ -543,7 +553,7 @@ pub fn run() {
                         |_| {
                             // The status panel may already be visible. Release its
                             // initial reads only after the event stream is attached.
-                            #[cfg(windows)]
+                            #[cfg(any(windows, target_os = "linux"))]
                             {
                                 connected.state::<Backend>().startup.finish(Ok(()));
                                 crate::native_controls::initialize(&connected);
@@ -708,16 +718,28 @@ fn show_main_on_main(app: &AppHandle) {
     crate::shell::open_normal(app, crate::shell_policy::View::Main);
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    #[cfg(windows)]
     let icon = crate::app_icon::tray_image(app).map_err(|error| tauri::Error::Io(std::io::Error::other(error)))?;
-    TrayIconBuilder::with_id("main")
-        .icon(icon)
-        .tooltip("Oink")
-        .show_menu_on_left_click(false)
-        .build(app)?;
-    crate::tray_windows::install(app)?;
-    crate::app_icon::tray_created(app);
+    #[cfg(target_os = "linux")]
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/128x128.png"))?;
+    let builder = TrayIconBuilder::with_id("main").icon(icon).tooltip("Oink");
+    #[cfg(windows)]
+    let builder = builder.show_menu_on_left_click(false);
+    #[cfg(target_os = "linux")]
+    let builder = {
+        // AppIndicator requires a menu at creation and retains its identity.
+        let menu = tauri::menu::Menu::new(app)?;
+        app.manage(menu.clone());
+        builder.menu(&menu)
+    };
+    builder.build(app)?;
+    #[cfg(windows)]
+    {
+        crate::tray_windows::install(app)?;
+        crate::app_icon::tray_created(app);
+    }
     Ok(())
 }
 
@@ -759,7 +781,7 @@ fn forward_events(app: &AppHandle) {
         }
     });
     let handle = app.clone();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let data_dir = oink_foundation::paths::data_dir();
     api.subscribe(Arc::new(move |ev: &ApiEvent| {
         if let ApiEvent::DeviceCards(view) = ev {
@@ -813,7 +835,7 @@ fn forward_events(app: &AppHandle) {
         {
             show_main(&handle);
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if matches!(ev, ApiEvent::ReopenOink) {
             let result =
                 std::env::current_exe().and_then(|exe| oink_agent::backend::launch::reopen_entry(&exe, &data_dir));

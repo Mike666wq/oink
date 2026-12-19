@@ -143,8 +143,43 @@ fn inspect_status() -> Inspection {
     return macos::status().into();
     #[cfg(windows)]
     return windows::status();
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        let (input, feed) = oink_audio::microphone::transient_endpoints();
+        pipewire_status(input, feed).into()
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     MicrophonePluginStatus::default().into()
+}
+// `state` governs the installer buttons. Linux has no persistent plugin.
+// Report actual node presence separately, including partial startup/teardown.
+#[cfg(target_os = "linux")]
+fn pipewire_status(input_loaded: bool, feed_loaded: bool) -> MicrophonePluginStatus {
+    let detail = match (input_loaded, feed_loaded) {
+        (true, true) => "PipeWire reports both temporary Oink microphone endpoints.",
+        (true, false) => "PipeWire reports only the temporary Oink microphone input.",
+        (false, true) => "PipeWire reports only the temporary Oink microphone feed.",
+        (false, false) => "No temporary Oink microphone endpoints detected. Linux uses an on-demand PipeWire loopback.",
+    };
+    MicrophonePluginStatus {
+        state: MicrophonePluginState::Unsupported,
+        input_loaded,
+        feed_loaded,
+        detail: Some(detail.into()),
+        ..Default::default()
+    }
+}
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn pipewire_presence_never_claims_a_persistent_installation() {
+    for input in [true, false] {
+        for feed in [true, false] {
+            let status = pipewire_status(input, feed);
+            assert_eq!((status.input_loaded, status.feed_loaded), (input, feed));
+            assert_eq!(status.state, MicrophonePluginState::Unsupported);
+            assert!(!status.managed && status.installed_version.is_none());
+        }
+    }
 }
 pub fn request(action: Action) -> Result<MicrophonePluginStatus, String> {
     request_prepared(action, || Ok(None))
@@ -159,6 +194,9 @@ fn request_prepared(
     action: Action,
     prepare: impl FnOnce() -> Result<Option<crate::audio::DriverChangeGuard>, String>,
 ) -> Result<MicrophonePluginStatus, String> {
+    if cfg!(target_os = "linux") {
+        return Err("Linux uses temporary PipeWire nodes and has no microphone plugin to install or remove".into());
+    }
     start();
     cache::begin(action)?;
     let prepared = prepare().and_then(|guard| request_platform(action, guard));

@@ -125,16 +125,25 @@ fn refresh(app: &AppHandle) {
         }
         #[cfg(target_os = "macos")]
         crate::dock_controls::update(app, &model);
-        #[cfg(windows)]
-        if let Err(error) = windows_menu(app, &model) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Err(error) = platform_menu(app, &model) {
             tracing::warn!(%error,"native tray menu update failed");
         }
     });
 }
-#[cfg(windows)]
-fn windows_menu(app: &AppHandle, model: &oink_agent::native_controls::Model) -> tauri::Result<()> {
+#[cfg(any(windows, target_os = "linux"))]
+fn platform_menu(app: &AppHandle, model: &oink_agent::native_controls::Model) -> tauri::Result<()> {
     use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+    #[cfg(windows)]
     let menu = Menu::new(app)?;
+    #[cfg(target_os = "linux")]
+    let menu = {
+        let menu = app.state::<Menu<tauri::Wry>>();
+        for index in (0..menu.items()?.len()).rev() {
+            menu.remove_at(index)?;
+        }
+        menu
+    };
     for group in &model.groups {
         let submenu = Submenu::new(app, &group.label, true)?;
         for item in &group.items {
@@ -159,10 +168,12 @@ fn windows_menu(app: &AppHandle, model: &oink_agent::native_controls::Model) -> 
             None::<&str>,
         )?)?;
     }
+    #[cfg(windows)]
     if let Some(tray) = app.tray_by_id("main") {
         tray.set_menu(Some(menu.clone()))?;
         crate::tray_windows::set_menu(menu, model)?;
     }
+    #[cfg(windows)]
     if let Err(error) = crate::jump_controls::update(app, model) {
         tracing::warn!(%error,"taskbar menu update failed");
     }

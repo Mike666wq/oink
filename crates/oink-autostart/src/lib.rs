@@ -15,6 +15,8 @@ use std::process::ExitCode;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(windows, test))]
@@ -183,7 +185,9 @@ fn user_status() -> LaunchAtLoginStatus {
     return macos::status();
     #[cfg(windows)]
     return windows::status();
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    return linux::status();
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     LaunchAtLoginStatus::unavailable(LaunchAtLoginProblem::UnsupportedPlatform)
 }
 
@@ -192,7 +196,9 @@ fn set_user_enabled(enabled: bool) -> Result<LaunchAtLoginStatus, String> {
     return macos::set_enabled(enabled);
     #[cfg(windows)]
     return windows::set_enabled(enabled);
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    return linux::set_enabled(enabled);
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         let _ = enabled;
         Err("unsupported_platform".into())
@@ -272,11 +278,13 @@ pub fn open_system_settings() -> Result<(), String> {
     return macos::open_system_settings();
     #[cfg(windows)]
     return windows::open_system_settings();
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    return linux::open_system_settings();
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     Err("unsupported_platform".into())
 }
 
-/// Windows 的登录项命令行里带的参数（见 [`handle_autostart_arg`]）。
+/// Windows 和 Linux 的登录项命令行里带的参数（见 [`handle_autostart_arg`]）。
 pub const AUTOSTART_ARG: &str = "--autostart";
 
 /// Windows entry-to-resident handoff only. macOS uses its current launch Apple
@@ -288,7 +296,9 @@ pub const LOGIN_LAUNCH_ENV: &str = "OINK_LAUNCHED_AT_LOGIN";
 pub fn launched_at_login() -> bool {
     #[cfg(target_os = "macos")]
     return macos::launched_as_login_item();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return std::env::args_os().nth(1).is_some_and(|arg| arg == AUTOSTART_ARG);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     std::env::var_os(LOGIN_LAUNCH_ENV).is_some_and(|v| v == "1")
 }
 
@@ -297,7 +307,8 @@ pub fn launched_at_login() -> bool {
 /// The login marker suppresses its normal window. A failed launch returns failure
 /// before creating a tray or WebView; it never registers a login item implicitly.
 pub fn handle_autostart_arg() -> Option<ExitCode> {
-    if std::env::args().nth(1).as_deref() != Some(AUTOSTART_ARG) {
+    // XDG session managers track the original process, so keep it as the resident UI.
+    if cfg!(target_os = "linux") || std::env::args().nth(1).as_deref() != Some(AUTOSTART_ARG) {
         return None;
     }
     let spawned = std::env::current_exe().and_then(|exe| login_command(&exe).spawn());

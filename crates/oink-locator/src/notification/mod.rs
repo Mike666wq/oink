@@ -16,12 +16,20 @@ mod windows;
 use macos as platform;
 #[cfg(windows)]
 use windows as platform;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
 
 #[cfg(target_os = "macos")]
 pub fn scale_for(_display: &DisplayInfo) -> f64 {
     1.0
 }
 #[cfg(windows)]
+pub fn scale_for(display: &DisplayInfo) -> f64 {
+    platform::scale_for(display)
+}
+#[cfg(target_os = "linux")]
 pub fn scale_for(display: &DisplayInfo) -> f64 {
     platform::scale_for(display)
 }
@@ -304,12 +312,12 @@ pub fn select_display<'a>(
 
 /// Native implementations are created only on the surface worker, behind this
 /// seam. Headless tests never instantiate AppKit windows or desktop HWNDs.
-pub trait Surface {
+pub trait Surface<T = Frame> {
     fn refresh_preferences(&mut self) {}
     fn ready(&self) -> bool {
         true
     }
-    fn present(&mut self, frames: Vec<Frame>);
+    fn present(&mut self, frames: Vec<T>);
     fn clicks(&mut self) -> Vec<Click>;
     fn reduced_motion(&self) -> bool;
     /// Native DPI changes for existing toasts, even without a geometry change.
@@ -349,6 +357,15 @@ impl NotificationOverlay {
         )))))
     }
     pub fn platform(clicked: impl Fn(Click) + Send + 'static) -> Option<Self> {
+        // The Linux service owns placement and typography. Pass semantic
+        // notices directly so no raster work or screen clipping happens here.
+        #[cfg(target_os = "linux")]
+        return Self::with_renderer(
+            || platform::Backend::new().map(|s| Box::new(s) as Box<dyn Surface<(u64, Toast)>>),
+            |queue, _, _, _, _| queue.entries.iter().map(|e| (e.id, e.toast.clone())).collect(),
+            clicked,
+        );
+        #[cfg(not(target_os = "linux"))]
         Self::with_surface(
             || platform::Backend::new().map(|s| Box::new(s) as Box<dyn Surface>),
             clicked,
@@ -356,6 +373,13 @@ impl NotificationOverlay {
     }
     pub fn with_surface(
         factory: impl FnOnce() -> Option<Box<dyn Surface>> + Send + 'static,
+        clicked: impl Fn(Click) + Send + 'static,
+    ) -> Option<Self> {
+        Self::with_renderer(factory, Queue::frames, clicked)
+    }
+    fn with_renderer<T: 'static>(
+        factory: impl FnOnce() -> Option<Box<dyn Surface<T>>> + Send + 'static,
+        render: fn(&Queue, Instant, Style, bool, &dyn crate::text::TextRaster) -> Vec<T>,
         clicked: impl Fn(Click) + Send + 'static,
     ) -> Option<Self> {
         let this = Self::headless();
@@ -440,7 +464,7 @@ impl NotificationOverlay {
                         || !events.is_empty()
                         || state.queue.entries.iter().any(|e| e.leaving.is_some())
                     {
-                        Some(state.queue.frames(now, state.style, reduced, &*text))
+                        Some(render(&state.queue, now, state.style, reduced, &*text))
                     } else {
                         None
                     };

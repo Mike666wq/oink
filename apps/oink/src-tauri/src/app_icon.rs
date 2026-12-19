@@ -74,6 +74,12 @@ pub(crate) fn preferences(app: &AppHandle, preferences: &UiPreferences) {
         settings.mode = preferences.theme_mode;
         settings.accent = preferences.theme_accent;
         drop(settings);
+        #[cfg(target_os = "linux")]
+        if let Some(tray) = app.tray_by_id("main")
+            && let Err(error) = tray.set_visible(preferences.show_status_icon)
+        {
+            tracing::warn!(%error, "could not apply tray visibility");
+        }
         refresh(app);
     });
 }
@@ -88,6 +94,19 @@ pub(crate) fn theme_changed(app: &AppHandle, theme: tauri::Theme) {
 pub(crate) fn refresh(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     dock(app, false);
+    #[cfg(target_os = "linux")]
+    if let Some(tray) = app.tray_by_id("main") {
+        let appearance = app.state::<AppIcon>().settings.lock().unwrap().appearance();
+        match render(Artwork::Mac, appearance, 64) {
+            Ok(pixmap) => {
+                let icon = tauri::image::Image::new_owned(pixmap.take(), 64, 64);
+                if let Err(error) = tray.set_icon(Some(icon)) {
+                    tracing::warn!(%error, "could not update tray icon");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "could not render tray icon"),
+        }
+    }
     #[cfg(windows)]
     {
         let state = app.state::<AppIcon>();

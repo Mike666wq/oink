@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/oink-foundation",
+    "crates/oink-linux",
     "crates/oink-input",
     "crates/oink-locator",
     "crates/oink-winsvc",
@@ -32,6 +33,7 @@ repository = "https://github.com/oinkvm/oink"
 [workspace.dependencies]
 # Workspace crates share the foundational types defined in oink-foundation.
 oink-foundation = { path = "crates/oink-foundation" }
+oink-linux = { path = "crates/oink-linux" }
 oink-input = { path = "crates/oink-input" }
 oink-locator = { path = "crates/oink-locator" }
 oink-display = { path = "crates/oink-display" }

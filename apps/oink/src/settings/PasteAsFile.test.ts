@@ -12,5 +12,9 @@ describe('Paste as File',()=>{
    expect(text(row.desc,platform)).toContain(platform==='mac'?'Finder':'资源管理器');
   }
  });
+ it('describes the Nautilus Scripts command on Linux',()=>{
+  const tools=sectionsFor('linux').find(section=>section.id==='tools');
+  expect(tools?.items.find(item=>item.id==='pasteAsFile')?.desc).toContain('Nautilus');
+ });
  it('enables the tool by default',()=>expect(DEFAULT_PREFS.pasteAsFile).toBe(true));
 });

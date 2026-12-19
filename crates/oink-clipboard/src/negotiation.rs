@@ -1,4 +1,5 @@
 //! Reconstruction contracts supported by the native clipboard adapters.
+use oink_foundation::clipboard::ClipPlatform;
 use oink_protocol::v1::{RawValue, dto, schema::WireDto};
 
 pub const PORTABLE_FORMATS: &[&str] = &[
@@ -36,6 +37,8 @@ pub fn formats() -> dto::FormatSupport {
         vec!["mac-uti"]
     } else if cfg!(windows) {
         vec!["win-name", "win-cf"]
+    } else if cfg!(target_os = "linux") {
+        vec!["linux-mime"]
     } else {
         vec![]
     };
@@ -86,7 +89,9 @@ pub fn selection(
         .iter()
         .find(|item| item.representations.iter().any(|rep| rep.id == representation))?;
     let representation = item.representations.iter().find(|rep| rep.id == representation)?;
-    let format = if inventory.platform == target {
+    let format = if inventory.platform == target
+        && (target != ClipPlatform::Linux || representation.format.platform() == ClipPlatform::Linux)
+    {
         native_format(&representation.format)
     } else {
         portable_format(representation.standard?).into()
@@ -119,7 +124,7 @@ pub fn negotiated_selection(
 ) -> oink_protocol::v1::Result<(oink_foundation::content::ItemId, String)> {
     use oink_protocol::v1::ErrorCode;
     let (item, format) = selection(inventory, representation, target).ok_or(ErrorCode::UnsupportedValue)?;
-    if inventory.platform == target {
+    if inventory.platform == target && (target != ClipPlatform::Linux || format.starts_with("linux-mime:")) {
         let representation = crate::content::find(inventory, representation).ok_or(ErrorCode::UnsupportedValue)?;
         let namespace = format.split_once(':').ok_or(ErrorCode::UnsupportedValue)?.0;
         if !source.native_namespaces()?.0.iter().any(|name| name.0 == namespace)

@@ -99,7 +99,7 @@ it.each(['en','ja','ko','zh-Hans'])('shows default-off Quicker compatibility onl
 });
 const prefs = { prefs: DEFAULT_PREFS, set() {}, canEdit: () => true } as unknown as PrefsApi;
 const initial: Record<PermissionId, PermState> = { accessibility: 'not_granted', input: 'not_granted', network: 'not_required', files: 'unknown', audio: 'not_determined' };
-function view(perms = initial, query = '', onGrant = vi.fn(), onOpenPermissionSettings?: (id: PermissionId) => void, platform: Platform = 'mac', settings = prefs) {
+function view(perms = initial, query = '', onGrant = vi.fn(), onOpenPermissionSettings?: (id: PermissionId) => void, platform: Platform | 'linux' = 'mac', settings = prefs) {
   return <OinkProvider defaultMotion="reduced"><SettingsPage open platform={platform} api={settings} capsIme={false} query={query} jump={null} onActive={() => {}} version="test" upgrade={{available:false,next:''}} perms={perms} onGrant={onGrant} onOpenPermissionSettings={onOpenPermissionSettings} onLog={() => {}} onAbout={() => {}} onBlocklist={() => {}}/></OinkProvider>;
 }
 it.each(['en','ja','ko','zh-Hans'])('keeps touchpad preferences visible and disables unavailable injection in %s', language => {
@@ -425,4 +425,25 @@ it('lists a digit shortcut for self alongside recall, and refreshes live device 
   expect(container.querySelector('[data-item="sc-move:self"]')?.textContent).toContain('Move pointer to Renamed computer');
   cards.mockRestore();
   agent.adopt('input',null);
+});
+
+it('exposes both Linux portals and retries grants without opening Mac settings', async () => {
+  setLanguage('en');
+  const grant = vi.fn(), settings = vi.fn();
+  const {container} = render(view(initial, '', grant, settings, 'linux'));
+  const items = sectionsFor('linux').find(section => section.id === 'permissions')?.items;
+  expect(items?.map(item => item.id)).toEqual(['perm-accessibility', 'perm-input']);
+  expect(container.querySelector('[data-item="launchAtLogin"]')).not.toBeNull();
+  expect(container.querySelector('[data-item="forwardInjectedInput"]')).toBeNull();
+  for (const [id, portal] of [['accessibility', 'RemoteDesktop'], ['input', 'InputCapture']]) {
+    expect(searchSections('linux', portal).get('permissions')).toEqual(new Set([`perm-${id}`]));
+    const row = container.querySelector<HTMLElement>(`[data-item="perm-${id}"]`)!;
+    expect(row.textContent).toContain(portal);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await act(async () => { fireEvent.click(within(row).getByRole('button')); });
+      expect(grant).toHaveBeenLastCalledWith(id);
+    }
+  }
+  expect(grant).toHaveBeenCalledTimes(4);
+  expect(settings).not.toHaveBeenCalled();
 });

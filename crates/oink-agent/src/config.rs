@@ -112,7 +112,7 @@ impl Default for Settings {
             theme_accent: ThemeAccent::default(),
             show_status_icon: true,
             confirm_quit: true,
-            paste_as_file: true,
+            paste_as_file: !cfg!(target_os = "linux"),
             emergency_hold_ms: EmergencyHoldMs::default(),
             sync_unlock_others: false,
             clipboard_enabled: true,
@@ -1010,17 +1010,20 @@ mod tests {
         assert_eq!(stored(dir.path())["local"], serde_json::json!({"onboarding_done":true}));
     }
     #[test]
-    fn paste_as_file_defaults_on_and_is_only_local() {
+    fn paste_as_file_uses_platform_default_and_is_only_local() {
         let dir = tempfile::tempdir().unwrap();
         let mut config = AgentConfig::load_from(dir.path()).unwrap();
-        assert!(config.settings.paste_as_file);
+        assert_eq!(config.settings.paste_as_file, !cfg!(target_os = "linux"));
+        let enabled = !config.settings.paste_as_file;
         let owner = config.owner.encode().unwrap();
         config
-            .update_local(&serde_json::json!({"paste_as_file":false}), |s| s.paste_as_file = false)
+            .update_local(&serde_json::json!({"paste_as_file":enabled}), |s| {
+                s.paste_as_file = enabled
+            })
             .unwrap();
         let reloaded = AgentConfig::load_from(dir.path()).unwrap();
-        assert!(!reloaded.settings.paste_as_file);
-        assert_eq!(stored(dir.path())["local"]["paste_as_file"], false);
+        assert_eq!(reloaded.settings.paste_as_file, enabled);
+        assert_eq!(stored(dir.path())["local"]["paste_as_file"], enabled);
         assert_eq!(reloaded.owner.encode().unwrap(), owner);
     }
     #[test]

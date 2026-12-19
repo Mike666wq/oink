@@ -104,7 +104,7 @@ pub(crate) fn capture_available(available: bool) {
         }
     });
 }
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) fn capture_detached() {
     OWNER.with(|slot| {
         if let Some(owner) = slot.borrow_mut().as_mut() {

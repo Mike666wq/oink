@@ -1,7 +1,7 @@
 //! Selected-device pull rendering and bounded, nonblocking diagnostics.
 //! The realtime callback performs no logging or diagnostic I/O.
 use crate::{OutputDevice, handoff, realtime};
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 use cpal::traits::{DeviceTrait, HostTrait};
 use serde::{Deserialize, Serialize};
 use std::sync::{
@@ -15,10 +15,12 @@ use crate::macos_playback::{NativeOutputTiming, NativePlayback};
 #[cfg(windows)]
 use crate::windows_playback::{NativeOutputTiming, NativePlayback};
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+use crate::linux::{NativeOutputTiming, NativePlayback};
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 use unsupported::{NativeOutputTiming, NativePlayback};
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 mod unsupported {
     use super::Instant;
     #[derive(Clone, Copy)]
@@ -61,11 +63,15 @@ mod unsupported {
 }
 
 pub fn outputs() -> Result<Vec<OutputDevice>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux::outputs()
+    }
     #[cfg(target_os = "macos")]
     {
         crate::macos_devices::outputs()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let host = cpal::default_host();
         let default = host

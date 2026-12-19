@@ -18,6 +18,9 @@ mod platform;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod platform;
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod platform;
 
 #[cfg(target_os = "macos")]
 pub(crate) fn diagnose(health: &crate::diagnostics::Health, mtm: objc2::MainThreadMarker) {
@@ -57,6 +60,11 @@ pub struct ProjectionOverlay {
 
 impl ProjectionOverlay {
     pub fn platform() -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        if !crate::linux::available() {
+            tracing::info!("layout projection requires X11 or XWayland");
+            return None;
+        }
         let shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
         let health = crate::diagnostics::Health::new(crate::diagnostics::Kind::Projection);
         let task_health = health.clone();
@@ -201,7 +209,7 @@ fn render_thread(shared: Arc<(Mutex<State>, Condvar)>, health: Arc<crate::diagno
             };
             health.frame(if alpha > 0.0 { frames.len() } else { 0 });
             backend.present(presented);
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(windows)]
             health.applied();
             last_alpha = alpha;
             if alpha <= 0.0 && fade.to == 0.0 {

@@ -137,6 +137,9 @@ pub(crate) struct Envelope {
     pub ui_ready: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub open_ui: bool,
+    #[cfg(target_os = "linux")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nautilus_folder: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_views: Option<api::LiveViews>,
 }
@@ -345,6 +348,20 @@ async fn serve(
                 .await?;
                 finish_response(&mut lines).await;
                 return Ok(());
+            }
+            #[cfg(target_os = "linux")]
+            Ok(Envelope {
+                nautilus_folder: Some(folder),
+                ..
+            }) => {
+                let node = node.clone();
+                tokio::task::spawn_blocking(move || match crate::paste_file::nautilus::paste(&node, &folder) {
+                    Ok(()) => serde_json::json!({ "ok": true }),
+                    Err(_) => {
+                        serde_json::json!({ "err": ApiError::Internal { message: "Paste as File failed".into() } })
+                    }
+                })
+                .await?
             }
             Ok(env) if env.ui_ready => {
                 crate::backend::ui_ready(&node);
@@ -587,6 +604,22 @@ impl Client {
             },
             Some(timeout),
         )
+    }
+
+    /// Only the local shell helper can send this control frame. There is no
+    /// generic WebView request, network method, or legacy TCP fallback.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn paste_as_file(&self, folder: PathBuf) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            matches!(&self.endpoint.address, transport::Address::Native { .. }),
+            "native IPC required"
+        );
+        let result = self.roundtrip(&Envelope {
+            nautilus_folder: Some(folder),
+            ..self.envelope()
+        })?;
+        anyhow::ensure!(result == true, "Paste as File was not confirmed");
+        Ok(())
     }
 
     /// Announce that the native UI has installed its event subscription.

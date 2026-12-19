@@ -23,6 +23,12 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSColorSpace", "NSGraphics", "NSScreen", "NSWorkspace", "objc2-core-foundation"] }
 objc2-image-io = { version = "0.3", default-features = false, features = ["std", "CGImageSource", "CGImageDestination", "objc2-core-graphics"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+oink-linux.workspace = true
+gio = "0.18"
+glib = "0.18"
+gdk-pixbuf = "0.18"
+
 [target.'cfg(windows)'.dependencies]
 serde_json.workspace = true
 windows = { version = "0.62", features = [

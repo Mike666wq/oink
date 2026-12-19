@@ -40,6 +40,8 @@ pub(super) struct Runtime {
     /// but receivers still hold leases.
     silenced: Option<u64>,
     receiving: Option<Receiving>,
+    #[cfg(target_os = "linux")]
+    loopback: Option<mic::Loopback>,
     monitor: Option<mic::DemandMonitor>,
     demand: mic::Demand,
     sampled: Option<Instant>,
@@ -261,6 +263,10 @@ impl Runtime {
         self.healthy();
     }
     fn stop_resources(&mut self, owner: &mut Owner) {
+        #[cfg(target_os = "linux")]
+        {
+            self.loopback = None;
+        }
         self.retire_source(owner);
         self.stop_receiving(owner);
         self.monitor = None;
@@ -300,12 +306,12 @@ impl Runtime {
                     tracing::warn!(%error, "microphone default input inspection failed");
                 }
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             let output = match mic::virtual_output() {
                 Ok(mic::VirtualOutput::Ready { render_id, .. }) => Some(render_id),
                 _ => None,
             };
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             self.update_output(owner, output);
             self.revision = revision;
             self.discovered = true;
@@ -457,6 +463,21 @@ impl Runtime {
         let remote = resolution
             .owner()
             .filter(|p| *p != owner.links.id() && resolution.available() && Self::capable(owner, *p));
+        #[cfg(target_os = "linux")]
+        if remote.is_some() && !settings.receive_muted {
+            if self.loopback.as_mut().is_some_and(|node| !node.running()) {
+                self.loopback = None;
+                self.fail(owner, "PipeWire microphone loopback stopped".into(), now);
+            }
+            if self.loopback.is_none() && self.fault.is_none() {
+                match mic::Loopback::start() {
+                    Ok(node) => self.loopback = Some(node),
+                    Err(error) => self.fail(owner, error, now),
+                }
+            }
+        } else {
+            self.loopback = None;
+        }
         if let Some(peer) = remote
             && !settings.receive_muted
             && self.output.is_some()

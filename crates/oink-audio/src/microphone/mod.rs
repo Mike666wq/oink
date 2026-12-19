@@ -6,6 +6,11 @@ mod capture;
 mod resample;
 mod selection;
 pub mod session;
+#[cfg(target_os = "linux")]
+pub use crate::linux::microphone::{
+    Capture, DemandMonitor, Loopback, default_input, input_candidates, inputs, switch_default_input,
+    transient_endpoints, virtual_output,
+};
 pub use selection::{DefaultInputHistory, InputCandidate, InputSelection, SelectionError};
 #[cfg(windows)]
 mod windows;
@@ -54,9 +59,9 @@ pub const MAC_FEED_UID: &str = "com.hachiwii.oink.microphone.feed.v1";
 pub fn permission() -> Permission {
     #[cfg(target_os = "macos")]
     return macos::permission();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     return Permission::SystemControlled;
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     Permission::Unsupported
 }
 
@@ -83,11 +88,11 @@ pub fn request_permission() -> Result<(), String> {
     Err("microphone authorization is managed by the operating system".into())
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 pub fn inputs() -> Result<Vec<InputDevice>, String> {
     Ok(Vec::new())
 }
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 pub fn virtual_output() -> Result<VirtualOutput, String> {
     Ok(VirtualOutput::Unsupported)
 }
