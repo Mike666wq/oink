@@ -152,6 +152,7 @@ pub enum Status {
 }
 
 struct Shared {
+    epoch: AtomicU64,
     status: AtomicU8, // 0 starting, 1 ready, 2 unavailable
     reason: Mutex<String>,
     session: Mutex<Option<String>>,
@@ -166,6 +167,7 @@ struct Shared {
 impl Shared {
     fn new() -> Self {
         Self {
+            epoch: AtomicU64::new(0),
             status: AtomicU8::new(0),
             reason: Mutex::new(String::new()),
             session: Mutex::new(None),
@@ -184,6 +186,8 @@ impl Shared {
     }
 
     fn set_unavailable(&self, reason: impl Into<String>) {
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        self.change_count.fetch_add(1, Ordering::AcqRel);
         *self.reason.lock().unwrap_or_else(|error| error.into_inner()) = reason.into();
         *self.session.lock().unwrap_or_else(|error| error.into_inner()) = None;
         self.streams.lock().unwrap_or_else(|error| error.into_inner()).clear();
@@ -215,7 +219,7 @@ enum Command {
 pub struct Portal {
     retry: SyncSender<()>,
     generation: AtomicU64,
-    tx: Sender<(std::time::Instant, Command)>,
+    tx: Sender<(std::time::Instant, u64, Command)>,
     shared: Arc<Shared>,
 }
 
@@ -316,6 +320,7 @@ impl Portal {
     }
 
     pub fn selection_read(&self, mime: &str) -> Result<Vec<u8>, String> {
+        let epoch = self.shared.epoch.load(Ordering::Acquire);
         self.require_ready()?;
         if !self.shared.clipboard_ready.load(Ordering::Acquire) {
             return Err("剪贴板门户不可用".into());
@@ -324,6 +329,7 @@ impl Portal {
         self.tx
             .send((
                 std::time::Instant::now(),
+                epoch,
                 Command::ReadSelection {
                     mime: mime.to_string(),
                     reply: reply_tx,
@@ -336,6 +342,7 @@ impl Portal {
     }
 
     pub fn set_selection(&self, payloads: HashMap<String, Vec<u8>>) -> Result<u64, String> {
+        let epoch = self.shared.epoch.load(Ordering::Acquire);
         self.require_ready()?;
         if !self.shared.clipboard_ready.load(Ordering::Acquire) {
             return Err("剪贴板门户不可用".into());
@@ -344,6 +351,7 @@ impl Portal {
         self.tx
             .send((
                 std::time::Instant::now(),
+                epoch,
                 Command::SetSelection {
                     payloads,
                     reply: reply_tx,
@@ -356,11 +364,13 @@ impl Portal {
     }
 
     fn inject(&self, method: &'static str, args: Vec<MessageItem>) -> Result<(), String> {
+        let epoch = self.shared.epoch.load(Ordering::Acquire);
         self.require_ready()?;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         self.tx
             .send((
                 std::time::Instant::now(),
+                epoch,
                 Command::Inject {
                     method,
                     args,
@@ -442,7 +452,7 @@ impl Portal {
 
 fn worker_main(
     shared: Arc<Shared>,
-    commands: Receiver<(std::time::Instant, Command)>,
+    commands: Receiver<(std::time::Instant, u64, Command)>,
     transfer_tx: Sender<(String, u32)>,
     transfer_rx: Receiver<(String, u32)>,
     retries: Receiver<()>,
@@ -502,7 +512,11 @@ fn worker_main(
                 health = std::time::Instant::now();
             }
             match commands.recv_timeout(Duration::from_millis(50)) {
-                Ok((sent, command)) => {
+                Ok((sent, epoch, command)) => {
+                    if epoch != shared.epoch.load(Ordering::Acquire) {
+                        reject_command(command, "请求来自旧的门户会话");
+                        continue;
+                    }
                     let release = matches!(&command,Command::Inject { method:"NotifyKeyboardKeycode"|"NotifyPointerButton",args,.. } if matches!(args.last(),Some(MessageItem::UInt32(0))));
                     if !release && (crate::lock::locked() != Some(false) || sent.elapsed() > Duration::from_secs(1)) {
                         reject_command(command, "锁屏、状态未知或请求过期");
@@ -547,6 +561,15 @@ fn install_clipboard_signals(
     shared: &Arc<Shared>,
     transfer_tx: &Sender<(String, u32)>,
 ) -> Result<(), String> {
+    let service = shared.clone();
+    bus.add_signal("org.freedesktop.DBus", "NameOwnerChanged", move |msg| {
+        let args = msg.get_items();
+        if args.first().and_then(as_str) == Some(PORTAL_DEST)
+            && args.get(1).and_then(as_str).is_some_and(|old| !old.is_empty())
+        {
+            service.set_unavailable("门户服务已断开，请重新授权");
+        }
+    })?;
     let closed = shared.clone();
     bus.add_signal("org.freedesktop.portal.Session", "Closed", move |msg| {
         let path = msg.path().map(|value| value.to_string());
@@ -560,11 +583,9 @@ fn install_clipboard_signals(
         let Some(session) = items.first().and_then(as_str) else {
             return;
         };
-        {
-            let current = owner_shared.session.lock().unwrap_or_else(|error| error.into_inner());
-            if current.as_deref() != Some(session) {
-                return;
-            }
+        let current = owner_shared.session.lock().unwrap_or_else(|error| error.into_inner());
+        if current.as_deref() != Some(session) {
+            return;
         }
         let Some(options) = items.get(1) else {
             return;
@@ -585,6 +606,7 @@ fn install_clipboard_signals(
             .unwrap_or_else(|error| error.into_inner()) = mimes;
         owner_shared.own_selection.store(ours, Ordering::Release);
         if !ours {
+            owner_shared.payloads.lock().unwrap_or_else(|e| e.into_inner()).clear();
             // 外部应用成为剪贴板所有者——这是一次本机内容变化，需要通知 agent 捕获。
             owner_shared.change_count.fetch_add(1, Ordering::AcqRel);
         }
@@ -689,9 +711,12 @@ fn setup_session(bus: &Bus, shared: &Arc<Shared>) -> Result<(String, Vec<StreamI
                 .append1(options))
         },
     )?;
-    let streams = parse_streams(&results);
+    let streams: Vec<_> = parse_streams(&results)
+        .into_iter()
+        .filter(|s| s.position.is_some() && s.size.is_some_and(|(w, h)| w > 0 && h > 0))
+        .collect();
 
-    if dict_get(&results, "devices").and_then(as_u32).unwrap_or(0) & 3 != 3 || streams.is_empty() {
+    if !matches!(dict_get(&results, "devices"), Some(MessageItem::UInt32(n)) if n & 3 == 3) || streams.is_empty() {
         return Err(RequestError::Failed("需要授权键盘、指针和屏幕".into()));
     }
     let clipboard = requested && dict_get(&results, "clipboard_enabled").and_then(as_bool) == Some(true);
@@ -751,7 +776,7 @@ fn handle_command(command: Command, bus: &Bus, session: &str, shared: &Arc<Share
                 for arg in args {
                     message = message.append1(arg);
                 }
-                bus.send_no_reply(message)
+                bus.call_method(message, Duration::from_millis(500)).map(|_| ())
             })();
             let _ = reply.send(result);
         }
@@ -761,11 +786,13 @@ fn handle_command(command: Command, bus: &Bus, session: &str, shared: &Arc<Share
             let state = shared.clone();
             let revision = state.change_count.load(Ordering::Acquire);
             std::thread::spawn(move || {
-                let result = read_selection(&bus, &session, &mime);
-                if crate::lock::locked() == Some(false)
-                    && state.status.load(Ordering::Acquire) == 1
-                    && revision == state.change_count.load(Ordering::Acquire)
-                {
+                let valid = || {
+                    crate::lock::locked() == Some(false)
+                        && state.status.load(Ordering::Acquire) == 1
+                        && revision == state.change_count.load(Ordering::Acquire)
+                };
+                let result = read_selection(&bus, &session, &mime, valid);
+                if valid() {
                     let _ = reply.send(result);
                 } else {
                     let _ = reply.send(Err("剪贴板已失效".into()));
@@ -778,7 +805,7 @@ fn handle_command(command: Command, bus: &Bus, session: &str, shared: &Arc<Share
     }
 }
 
-fn read_selection(bus: &Bus, session: &str, mime: &str) -> Result<Vec<u8>, String> {
+fn read_selection(bus: &Bus, session: &str, mime: &str, valid: impl Fn() -> bool) -> Result<Vec<u8>, String> {
     let message = Message::new_method_call(PORTAL_DEST, PORTAL_PATH, PORTAL_CLIPBOARD, "SelectionRead")
         .map_err(|error| format!("构造 SelectionRead 失败：{error}"))?
         .append1(object_path(session))
@@ -789,7 +816,7 @@ fn read_selection(bus: &Bus, session: &str, mime: &str) -> Result<Vec<u8>, Strin
         return Err("SelectionRead 未返回文件描述符".into());
     };
     let raw = fd.into_fd();
-    read_all_fd(raw)
+    read_all_fd(raw, valid)
 }
 
 fn write_selection(
@@ -807,7 +834,15 @@ fn write_selection(
         .map_err(|error| format!("构造 SetSelection 失败：{error}"))?
         .append1(object_path(session))
         .append1(options_dict(vec![("mime_types", string_array(&mimes))], None));
+    let revision = shared.change_count.load(Ordering::Acquire);
     bus.call_method(message, DIRECT_CALL_TIMEOUT)?;
+    let current = shared.session.lock().unwrap_or_else(|e| e.into_inner());
+    if current.as_deref() != Some(session)
+        || shared.change_count.load(Ordering::Acquire) != revision
+        || crate::lock::locked() != Some(false)
+    {
+        return Err("剪贴板会话或所有者已变化".into());
+    }
     *shared.payloads.lock().unwrap_or_else(|error| error.into_inner()) = payloads;
     *shared.owner_mimes.lock().unwrap_or_else(|error| error.into_inner()) = mimes;
     shared.own_selection.store(true, Ordering::Release);
@@ -815,10 +850,18 @@ fn write_selection(
 }
 
 fn spawn_transfer(bus: Bus, session: String, shared: Arc<Shared>, mime: String, serial: u32) {
+    let revision = shared.change_count.load(Ordering::Acquire);
     let _ = std::thread::Builder::new()
         .name("oink-clip-xfer".into())
         .spawn(move || {
-            if crate::lock::locked() != Some(false) || !shared.own_selection.load(Ordering::Acquire) {
+            let valid = || {
+                crate::lock::locked() == Some(false)
+                    && shared.own_selection.load(Ordering::Acquire)
+                    && shared.clipboard_ready.load(Ordering::Acquire)
+                    && shared.change_count.load(Ordering::Acquire) == revision
+                    && shared.session.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(&session)
+            };
+            if !valid() {
                 let _ = selection_write_done(&bus, &session, serial, false);
                 return;
             }
@@ -855,10 +898,11 @@ fn spawn_transfer(bus: Bus, session: String, shared: Arc<Shared>, mime: String, 
                 }
                 Err(error) => {
                     tracing::debug!(%error, "SelectionWrite 调用失败");
+                    let _ = selection_write_done(&bus, &session, serial, false);
                     return;
                 }
             };
-            let ok = write_all_fd(raw, &bytes).is_ok();
+            let ok = write_all_fd(raw, &bytes, valid, Duration::from_secs(5)).is_ok() && valid();
             if !ok {
                 tracing::debug!(%mime, "写入 SelectionTransfer 数据失败");
             }
@@ -899,7 +943,7 @@ fn selection_write_done(bus: &Bus, session: &str, serial: u32, success: bool) ->
         .append1(object_path(session))
         .append1(MessageItem::UInt32(serial))
         .append1(MessageItem::Bool(success));
-    bus.send_no_reply(message)
+    bus.call_method(message, DIRECT_CALL_TIMEOUT).map(|_| ())
 }
 
 /// 关闭 fd 的 RAII 守卫。
@@ -914,19 +958,23 @@ impl Drop for FdGuard {
     }
 }
 
-fn read_all_fd(raw: RawFd) -> Result<Vec<u8>, String> {
+fn read_all_fd(raw: RawFd, valid: impl Fn() -> bool) -> Result<Vec<u8>, String> {
     const MAX_BYTES: usize = 256 * 1024 * 1024;
     let guard = FdGuard(raw);
     let mut output = Vec::new();
     let mut buffer = [0u8; 65536];
+    let start = std::time::Instant::now();
     loop {
+        if !valid() || start.elapsed() >= Duration::from_secs(5) {
+            return Err("读取剪贴板已取消或超时".into());
+        }
         let mut pfd = libc::pollfd {
             fd: guard.0,
             events: libc::POLLIN,
             revents: 0,
         };
         // SAFETY: pfd 是有效的单元素数组。
-        let ready = unsafe { libc::poll(&mut pfd, 1, 5000) };
+        let ready = unsafe { libc::poll(&mut pfd, 1, 50) };
         if ready < 0 {
             let error = std::io::Error::last_os_error();
             if error.kind() == std::io::ErrorKind::Interrupted {
@@ -934,8 +982,8 @@ fn read_all_fd(raw: RawFd) -> Result<Vec<u8>, String> {
             }
             return Err(format!("轮询剪贴板管道失败：{error}"));
         }
-        if ready == 0 {
-            return Err("读取剪贴板超时".into());
+        if ready == 0 || !valid() {
+            continue;
         }
         // SAFETY: 缓冲区与长度均有效；guard.0 为可读 fd。
         let count = unsafe { libc::read(guard.0, buffer.as_mut_ptr().cast(), buffer.len()) };
@@ -958,17 +1006,27 @@ fn read_all_fd(raw: RawFd) -> Result<Vec<u8>, String> {
     Ok(output)
 }
 
-fn write_all_fd(raw: RawFd, data: &[u8]) -> Result<(), String> {
+fn write_all_fd(raw: RawFd, data: &[u8], valid: impl Fn() -> bool, timeout: Duration) -> Result<(), String> {
     let guard = FdGuard(raw);
+    // A blocking write larger than PIPE_BUF can hang even after POLLOUT.
+    // SAFETY: guard owns the portal pipe until this function returns.
+    let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let start = std::time::Instant::now();
     let mut offset = 0usize;
     while offset < data.len() {
+        if !valid() || start.elapsed() >= timeout {
+            return Err("剪贴板传输已取消或超时".into());
+        }
         let mut pfd = libc::pollfd {
             fd: guard.0,
             events: libc::POLLOUT,
             revents: 0,
         };
         // SAFETY: pfd 是有效的单元素数组。
-        let ready = unsafe { libc::poll(&mut pfd, 1, 5000) };
+        let ready = unsafe { libc::poll(&mut pfd, 1, 50) };
         if ready < 0 {
             let error = std::io::Error::last_os_error();
             if error.kind() == std::io::ErrorKind::Interrupted {
@@ -976,17 +1034,29 @@ fn write_all_fd(raw: RawFd, data: &[u8]) -> Result<(), String> {
             }
             return Err(format!("轮询剪贴板写入失败：{error}"));
         }
-        if ready == 0 {
-            return Err("写入剪贴板超时".into());
+        if ready == 0 || !valid() {
+            continue;
         }
         // SAFETY: 切片剩余部分有效；guard.0 为可写 fd。
-        let written = unsafe { libc::write(guard.0, data[offset..].as_ptr().cast(), data.len() - offset) };
+        let written = unsafe {
+            libc::write(
+                guard.0,
+                data[offset..].as_ptr().cast(),
+                (data.len() - offset).min(65536),
+            )
+        };
         if written < 0 {
             let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::Interrupted {
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock
+            ) {
                 continue;
             }
             return Err(format!("写入剪贴板失败：{error}"));
+        }
+        if written == 0 {
+            return Err("剪贴板管道已关闭".into());
         }
         offset += written as usize;
     }
@@ -995,6 +1065,27 @@ fn write_all_fd(raw: RawFd, data: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stalled_and_revoked_transfers_close_the_pipe() {
+        use std::os::fd::IntoRawFd;
+        let (reader, _writer) = std::io::pipe().unwrap();
+        assert!(read_all_fd(reader.into_raw_fd(), || false).is_err());
+        for valid in [false, true] {
+            let (reader, writer) = std::io::pipe().unwrap();
+            let start = std::time::Instant::now();
+            let result = write_all_fd(
+                writer.into_raw_fd(),
+                &vec![42; 2_000_000],
+                || valid,
+                Duration::from_millis(100),
+            );
+            assert!(result.is_err());
+            assert!(start.elapsed() < Duration::from_secs(2));
+            let data = read_all_fd(reader.into_raw_fd(), || true).unwrap();
+            assert_eq!(data.is_empty(), !valid);
+        }
+    }
 
     #[test]
     fn coordinates_require_a_matching_authorized_stream() {

@@ -19,7 +19,7 @@ use oink_linux::portal::Portal;
 use oink_foundation::Point;
 use oink_foundation::input::{
     CaptureMode, CapturedEvent, Disposition, FeelProfile, InjectEvent, InputPermissions, KeyCode, MouseButton,
-    PermissionState, ScrollPhase, ScrollUnit, SourceKind,
+    PermissionState, ScrollUnit,
 };
 
 use crate::{EventHandler, InputBackend, InputError};
@@ -70,15 +70,15 @@ impl State {
         let portal = oink_linux::portal::Portal::global();
         if portal.is_ready() {
             let mut buttons = self.held_buttons.lock().unwrap_or_else(|e| e.into_inner());
-            for button in buttons.drain() {
-                let _ = portal.pointer_button(oink_linux::keymap::button_to_evdev(button), false);
-            }
+            buttons.retain(|button| {
+                portal
+                    .pointer_button(oink_linux::keymap::button_to_evdev(*button), false)
+                    .is_err()
+            });
             let mut keys = self.held_keys.lock().unwrap_or_else(|e| e.into_inner());
-            for key in keys.drain() {
-                if let Some(code) = oink_linux::keymap::hid_to_evdev(key) {
-                    let _ = portal.keyboard_keycode(code, false);
-                }
-            }
+            keys.retain(|key| {
+                oink_linux::keymap::hid_to_evdev(*key).is_some_and(|code| portal.keyboard_keycode(code, false).is_err())
+            });
         } else {
             self.held_buttons.lock().unwrap_or_else(|e| e.into_inner()).clear();
             self.held_keys.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -87,8 +87,12 @@ impl State {
 }
 
 pub(crate) fn backend() -> Result<Box<dyn InputBackend>, InputError> {
+    Ok(Box::new(new_input()))
+}
+
+fn new_input() -> LinuxInput {
     let p = Point::new(0.0, 0.0);
-    Ok(Box::new(LinuxInput {
+    LinuxInput {
         state: Arc::new(State {
             safety: Arc::new(crate::session_gate::SessionGate::default()),
             mode: Mutex::new(CaptureMode::Local),
@@ -104,7 +108,7 @@ pub(crate) fn backend() -> Result<Box<dyn InputBackend>, InputError> {
             capture_stop: AtomicBool::new(false),
             capture: Mutex::new(None),
         }),
-    }))
+    }
 }
 
 struct LinuxInput {
@@ -467,6 +471,3 @@ impl Drop for LinuxInput {
         self.stop();
     }
 }
-
-#[allow(dead_code)]
-fn _event_type_check(_: CapturedEvent, _: Disposition, _: SourceKind, _: ScrollPhase) {}

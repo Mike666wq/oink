@@ -28,6 +28,8 @@ struct Session {
     activation: Option<(u32, Instant)>,
     enabled: bool,
     seat_bound: bool,
+    zones: Vec<Zone>,
+    sequences: std::collections::HashMap<usize, u32>,
 }
 
 impl Drop for Session {
@@ -53,6 +55,8 @@ impl Session {
             activation: None,
             enabled: false,
             seat_bound: false,
+            zones: Vec::new(),
+            sequences: Default::default(),
         };
         start_session(&session.bus, &session.path)?;
         let fd = connect_eis(&session.bus, &session.path)?;
@@ -63,9 +67,10 @@ impl Session {
         session.configure()
     }
 
-    fn configure(self) -> Result<Self, String> {
+    fn configure(mut self) -> Result<Self, String> {
         let (zones, zone_set) = get_zones(&self.bus, &self.path)?;
         set_barriers(&self.bus, &self.path, &zones, zone_set)?;
+        self.zones = zones;
         Ok(self)
     }
 
@@ -74,8 +79,12 @@ impl Session {
         let Some((id, _)) = self.activation.take() else {
             return Ok(());
         };
+        self.release_at(id, at)
+    }
+
+    fn release_at(&self, id: u32, at: Option<Point>) -> Result<(), String> {
         let mut options = vec![("activation_id", MessageItem::UInt32(id))];
-        if let Some(p) = at {
+        if let Some(p) = at.and_then(|p| constrain(p, &self.zones)) {
             options.push((
                 "cursor_position",
                 MessageItem::Struct(vec![MessageItem::Double(p.x), MessageItem::Double(p.y)]),
@@ -85,7 +94,7 @@ impl Session {
             .map_err(|e| e.to_string())?
             .append1(object_path(&self.path))
             .append1(bus::dict_sv(options));
-        self.bus.send_no_reply(msg)
+        self.bus.call_method(msg, Duration::from_millis(500)).map(|_| ())
     }
 
     fn tick(&mut self, state: &State, requested: bool) -> Result<(), String> {
@@ -107,7 +116,7 @@ impl Session {
             match signal {
                 Signal::Activated(id, point) if requested => {
                     state.return_requested.store(false, Ordering::Release);
-                    state.set_cursor(point);
+                    state.set_cursor(constrain(point, &self.zones).ok_or("Invalid activation position")?);
                     state.receiving.store(true, Ordering::Release);
                     self.activation = Some((id, Instant::now()));
                 }
@@ -122,6 +131,7 @@ impl Session {
                         }
                     }
                 }
+                Signal::Closed => return Err("InputCapture closed".into()),
                 Signal::Disabled if !requested => {}
                 Signal::Disabled => return Err("InputCapture disabled".into()),
                 Signal::ZonesChanged => return Err("InputCapture zones changed".into()),
@@ -143,7 +153,16 @@ impl Session {
                     state.authorized.store(true, Ordering::Release);
                 }
                 ei::EVENT_DISCONNECT | ei::EVENT_SEAT_REMOVED => return Err("EIS disconnected".into()),
-                _ if self.activation.is_some()
+                ei::EVENT_DEVICE_START_EMULATING => {
+                    self.sequences
+                        .insert(event.device() as usize, event.emulating_sequence());
+                }
+                ei::EVENT_DEVICE_STOP_EMULATING | ei::EVENT_DEVICE_REMOVED | ei::EVENT_DEVICE_PAUSED => {
+                    self.sequences.remove(&(event.device() as usize));
+                }
+                _ if self
+                    .activation
+                    .is_some_and(|(id, _)| self.sequences.get(&(event.device() as usize)) == Some(&id))
                     && requested
                     && state.safety.snapshot().active()
                     && super::unlocked() =>
@@ -185,7 +204,7 @@ pub(super) fn run(state: &State) {
     let mut session: Option<Session> = None;
     let mut pending = None;
     let mut failed = false;
-    let mut unlocked = false;
+    let mut was_available = false;
     let portal = oink_linux::portal::Portal::global();
     let mut retry_generation = portal.retry_generation();
     while !state.capture_stop.load(Ordering::Acquire) {
@@ -194,20 +213,21 @@ pub(super) fn run(state: &State) {
             break;
         }
         let safe = super::unlocked();
-        if unlocked && !safe {
+        let available = safe && portal.is_ready();
+        if was_available && !available {
             state.release_held();
         }
-        unlocked = safe;
-        let requested = safe && state.safety.snapshot().active() && capture_loop::capture_requested();
+        was_available = available;
+        let requested = available && state.safety.snapshot().active() && capture_loop::capture_requested();
         // Both rights are required before the router requests capture. Authorize
         // independently, then leave barriers disabled until it actually asks.
-        let may_authorize = safe && state.safety.snapshot().active();
+        let may_authorize = available && state.safety.snapshot().active();
         let generation = portal.retry_generation();
         if retry_generation != generation {
             retry_generation = generation;
             failed = false;
         }
-        if may_authorize && !failed && session.is_none() && pending.is_none() && portal.is_ready() {
+        if may_authorize && !failed && session.is_none() && pending.is_none() {
             let (tx, rx) = mpsc::channel();
             let thread = std::thread::current();
             pending = Some(rx);
@@ -242,13 +262,15 @@ pub(super) fn run(state: &State) {
             tracing::warn!(%error,"Wayland InputCapture unavailable");
             state.receiving.store(false, Ordering::Release);
             state.attached.store(false, Ordering::Release);
+            state.release_held();
+            capture_loop::capture_detached();
             if error == "InputCapture zones changed" {
                 // Reconfigure the same grant. A monitor hotplug cannot authorize
                 // a second session or prompt the user to grant access again.
                 let mut current = session.take().expect("active session");
-                current.activation = None;
+                let _ = current.release(state, None);
+                current.sequences.clear();
                 current.enabled = false;
-                capture_loop::capture_detached();
                 let (tx, rx) = mpsc::channel();
                 pending = Some(rx);
                 let thread = std::thread::current();
@@ -287,9 +309,17 @@ enum Signal {
     Deactivated(u32),
     Disabled,
     ZonesChanged,
+    Closed,
 }
 
 fn install_signals(bus: &Bus, session: &str, tx: mpsc::Sender<Signal>) -> Result<(), String> {
+    let expected_path = session.to_owned();
+    let closed = tx.clone();
+    bus.add_signal("org.freedesktop.portal.Session", "Closed", move |msg| {
+        if msg.path().is_some_and(|path| &*path == expected_path) {
+            let _ = closed.send(Signal::Closed);
+        }
+    })?;
     for name in ["Activated", "Deactivated", "Disabled", "ZonesChanged"] {
         let expected = session.to_string();
         let sender = tx.clone();
@@ -346,10 +376,13 @@ fn start_session(bus: &Bus, session: &str) -> Result<(), String> {
             )))
     })
     .map_err(|e| e.to_string())?;
-    if let Some(caps) = dict_get(&results, "capabilities").and_then(as_u32)
-        && caps & CAP_POINTER == 0
-    {
-        return Err("InputCapture pointer access unavailable".into());
+    validate_grant(&results)
+}
+
+fn validate_grant(results: &MessageItem) -> Result<(), String> {
+    let required = CAP_POINTER | CAP_KEYBOARD;
+    if !matches!(dict_get(results, "capabilities"), Some(MessageItem::UInt32(caps)) if caps & required == required) {
+        return Err("InputCapture requires keyboard and pointer access".into());
     }
     Ok(())
 }
@@ -399,6 +432,52 @@ fn get_zones(bus: &Bus, session: &str) -> Result<(Vec<(u32, u32, i32, i32)>, u32
 
 type Zone = (u32, u32, i32, i32);
 type Barrier = (i32, i32, i32, i32);
+
+// Activated can report a point beyond a barrier. Project it onto the nearest
+// logical monitor, never into a gap or onto a neighbouring shared edge.
+fn constrain(p: Point, zones: &[Zone]) -> Option<Point> {
+    if !p.x.is_finite() || !p.y.is_finite() {
+        return None;
+    }
+    let distance = |q: &Point| (q.x - p.x).hypot(q.y - p.y);
+    zones
+        .iter()
+        .filter_map(|&(w, h, x, y)| {
+            if w == 0 || h == 0 {
+                return None;
+            }
+            let (x, y) = (f64::from(x), f64::from(y));
+            Some(Point::new(
+                p.x.clamp(x, x + f64::from(w - 1)),
+                p.y.clamp(y, y + f64::from(h - 1)),
+            ))
+        })
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+}
+
+#[test]
+fn capture_needs_both_grants() {
+    assert!(validate_grant(&bus::empty_dict()).is_err());
+    for caps in 0..=7 {
+        let grant = bus::dict_sv(vec![("capabilities", MessageItem::UInt32(caps))]);
+        assert_eq!(validate_grant(&grant).is_ok(), caps & 3 == 3);
+    }
+}
+
+#[test]
+fn activation_and_return_remain_in_logical_zones() {
+    let zones = [(1920, 1200, 0, 0), (800, 600, -800, 100)];
+    assert_eq!(
+        constrain(Point::new(1942.5, 42.5), &zones),
+        Some(Point::new(1919.0, 42.5))
+    );
+    assert_eq!(
+        constrain(Point::new(-812.0, 70.0), &zones),
+        Some(Point::new(-800.0, 100.0))
+    );
+    assert!(constrain(Point::new(f64::NAN, 0.0), &zones).is_none());
+    assert!(constrain(Point::new(0.0, 0.0), &[]).is_none());
+}
 
 // The fixed coordinate is the edge. The two endpoints along it are inclusive.
 // Remove the parts shared with another monitor so ordinary local travel is free.
@@ -513,7 +592,7 @@ fn disable_or_release(bus: &Bus, session: &str, method: &str) -> Result<(), Stri
         .map_err(|e| e.to_string())?
         .append1(object_path(session))
         .append1(bus::empty_dict());
-    bus.send_no_reply(msg)
+    bus.call_method(msg, Duration::from_millis(500)).map(|_| ())
 }
 
 fn pair_f64(item: &MessageItem) -> Option<(f64, f64)> {
@@ -580,4 +659,118 @@ fn translate_event(event: &oink_linux::ei::EiEvent, cursor: Option<Point>) -> Op
     } else {
         None
     }
+}
+
+#[test]
+#[ignore = "run through tests/portal/mock.py on a private D-Bus only"]
+fn private_portal_roundtrip() {
+    use oink_linux::portal::{Portal, Status};
+    let check = dbus::blocking::Connection::new_session().unwrap();
+    let daemon = check.with_proxy("org.freedesktop.DBus", "/org/freedesktop/DBus", Duration::from_secs(1));
+    let owner = |name: &str| -> (String,) {
+        daemon
+            .method_call("org.freedesktop.DBus", "GetNameOwner", (name,))
+            .expect("private fixture missing")
+    };
+    let fixture = owner("org.oink.PrivateFixture");
+    assert_eq!(fixture, owner(DEST));
+    assert_eq!(fixture, owner("org.gnome.ScreenSaver"));
+    let portal = Portal::global();
+    let wait = |condition: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        while !condition() {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "portal status: {:?}",
+                portal.status()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait(&|| matches!(portal.status(), Status::Unavailable(_)));
+    assert!(!portal.clipboard_ready());
+    portal.request_access();
+    wait(&|| portal.clipboard_ready() && !portal.selection_mimes().is_empty());
+    assert!(portal.pointer_motion_absolute(0.0, 0.0).is_err());
+    portal.pointer_motion_absolute(-1908.0, 48.0).unwrap();
+    portal.pointer_motion(1.0, 2.0).unwrap();
+    portal.pointer_axis(0.0, 2.0).unwrap();
+    portal.pointer_axis_discrete(1, -1).unwrap();
+    assert!(portal.keyboard_keycode(999, true).is_err());
+    use crate::InputBackend;
+    use std::sync::Arc;
+    let input = super::new_input();
+    let key = oink_linux::keymap::evdev_to_hid(30).unwrap();
+    input
+        .inject(&oink_foundation::input::InjectEvent::Key {
+            code: key,
+            pressed: true,
+        })
+        .unwrap();
+    input
+        .inject(&oink_foundation::input::InjectEvent::Button {
+            button: oink_linux::keymap::evdev_to_button(272),
+            pressed: true,
+        })
+        .unwrap();
+    input.set_input_paused(true);
+    assert!(input.held_session_keys().is_empty());
+    input.set_input_paused(false);
+    let (tx, rx) = mpsc::channel();
+    capture_loop::install(
+        Box::new(super::HandlerOwner(Arc::new(move |e| {
+            tx.send(e.clone()).unwrap();
+            Disposition::Swallow
+        }))),
+        Arc::new(|| {}),
+    );
+    let mut session = Session::authorize().unwrap();
+    let state = &input.state;
+    let start = Instant::now();
+    while !session.seat_bound {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        session.tick(state, false).unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(session.tick(state, true).is_err());
+    assert!(!state.attached.load(Ordering::Acquire));
+    let mut events = Vec::new();
+    while events.len() < 3 {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        session.tick(state, true).unwrap();
+        events.extend(rx.try_iter());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(events.len(), 3);
+    let at = Point::new(-1.0, 91.0);
+    assert_eq!(events[0].cursor, Some(at));
+    assert_eq!(events[0].event, InputEvent::PointerDelta { dx: 7.0, dy: -2.0 });
+    assert_eq!(
+        events[1].event,
+        InputEvent::Key {
+            code: key,
+            pressed: true
+        }
+    );
+    assert_eq!(
+        events[2].event,
+        InputEvent::Key {
+            code: key,
+            pressed: false
+        }
+    );
+    input.set_mode(CaptureMode::Remote { park: at }).unwrap();
+    input.restore_local(at).unwrap();
+    session.tick(state, true).unwrap();
+    assert!(!state.receiving.load(Ordering::Acquire));
+    session.tick(state, false).unwrap();
+    capture_loop::clear();
+    assert_eq!(portal.selection_read("text/plain").unwrap(), "本地 mock".as_bytes());
+    portal
+        .set_selection([("text/plain".into(), "远端 mock".as_bytes().to_vec())].into())
+        .unwrap();
+    wait(&|| !portal.is_ready());
+    assert!(!portal.clipboard_ready());
+    assert!(portal.selection_read("text/plain").is_err());
+    assert!(portal.pointer_motion(1.0, 0.0).is_err());
 }
