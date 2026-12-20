@@ -4,15 +4,15 @@
 
 **使用边界**　目标是 Ubuntu 26.04.1 amd64、GNOME 50.1、Wayland。当前适合隔离试用。没有在 Mac mini 与 Ubuntu 间完成真实配对、切屏、返回或复制粘贴验收。跨应用原生拖放仍缺实现。请保留本机物理键鼠以便随时暂停。
 
-本次 `wayland2` 修复授权不完整、门户错误未传回、越界推边、旧激活事件和剪贴板管道阻塞等问题。私有 D-Bus 和 libeis 测试使用合成数据，不代表 GNOME 已批准控制。`wayland1` 对应原提交 `11796eb`，安装时请勿混用两版校验文件。
+`wayland3` 按门户实际版本选择捕获接口。`wayland2` 在目标机启动后调用 CreateSession2 收到未实现错误，无法完成捕获授权。此前 `wayland2` 修复授权不完整、门户错误未传回、越界推边、旧激活事件和剪贴板管道阻塞等问题。私有 D-Bus 和 libeis 测试使用合成数据，不代表 GNOME 已批准控制。`wayland1` 对应原提交 `11796eb`，安装时请勿混用两版校验文件。
 
 ## 安装与首次使用
 
 1. 在目标 Ubuntu 的本地图形会话中确认使用 GNOME Wayland。不要以 root 身份启动 Oink。进入 deb 所在目录，检查随包的 SHA-256 记录，再按需要安装。
 
    ```sh
-   sha256sum -c oink_0.3.7-1~wayland2_amd64.deb.sha256
-   sudo apt install ./oink_0.3.7-1~wayland2_amd64.deb
+   sha256sum -c oink_0.3.7-1~wayland3_amd64.deb.sha256
+   sudo apt install ./oink_0.3.7-1~wayland3_amd64.deb
    ```
 
 2. 在应用列表打开 **Oink（Linux Wayland 修改预览版）** 或运行 `oink`。前台和同一二进制的 `--service` 后台使用用户级本地 IPC。关闭窗口可保留托盘和共享，退出请用产品的退出命令。托盘取决于 GNOME 的 AppIndicator 支持。
@@ -30,7 +30,7 @@
 | 设置、语言、快捷键、工具、开机启动 | 原设置模型和搜索，Linux 授权行，XDG 用户登录项，Nautilus 可选“粘贴为文件” | 全局快捷键在未被捕获时无法通过 EIS 观察。未实际注册登录项或文件管理器脚本 |
 | 附近设备、手动地址、配对、撤销、加密链路、多设备路由 | 复用 oink-network、oink-protocol、oink-routing 和 agent。Linux 单独处理手动查询的已连接 UDP 错误 | 未在两个物理系统间测发现、防火墙、配对、重连、中继或并发控制 |
 | Ubuntu 受控 | RemoteDesktop、ScreenCast 流坐标映射，HID 与 evdev、按钮、连续和离散滚轮 | 待授权。不会把未授权屏幕坐标投到第一块屏。无法全局查询 Wayland 指针，后端依赖最后观测或注入位置 |
-| Ubuntu 主控、边缘切换与返回 | InputCapture（目标机 version=1，实际提供 CreateSession2 与 Start）、GetZones、外边界、EIS/libei、原捕获循环、Release 与光标恢复 | 待实际推边和返屏。屏障只在合成器授权激活后传入事件，不能等同全局钩子。按键重复、跨边时已按住的键与按钮需重点验证 |
+| Ubuntu 主控、边缘切换与返回 | InputCapture（目标机 version=1，使用 CreateSession 一次授权，v2 才调用 CreateSession2 与 Start）、GetZones、外边界、EIS/libei、原捕获循环、Release 与光标恢复 | 待实际推边和返屏。屏障只在合成器授权激活后传入事件，不能等同全局钩子。按键重复、跨边时已按住的键与按钮需重点验证 |
 | 暂停、断线、锁屏、恢复 | 安全代次、记录按键的释放路径、锁屏或未知状态拒绝新注入。真机读取 ScreenSaver.GetActive 成功 | 未执行真实锁屏、休眠或断网。门户失效后无法保证此前的抬起已送达。无 Linux 登录前控制、自动解锁或凭据注入 |
 | 多屏、旋转、缩放、隐藏、配置方案 | 真机读取 eDP-1，2560×1600 对应 1920×1200 逻辑像素。Mutter 报告 ApplyMonitorsConfigAllowed 为真。提交位置前重读基线、校验序列号并先验证再临时应用 | 未对系统写入布局。镜像、热插拔、混合缩放和多屏重授权未实测。隐藏设备沿用 Oink 内部可见性，不关断物理输出 |
 | 壁纸缩略图、轨迹、投影、通知 | GNOME 本地静态壁纸、GSettings 监听、Pango 渲染和桌面通知。叠加窗依赖 XWayland 的 ARGB 和输入穿透 | 未实测叠加遮挡及缩放。纯 Wayland 无 XWayland 时轨迹与投影不可用。动态 XML、远程壁纸和同 URI 文件替换未覆盖 |

@@ -3,7 +3,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
-VERSION=${VERSION:-0.3.7-1~wayland2}
+VERSION=${VERSION:-0.3.7-1~wayland3}
 OUT=${OUT:-"$ROOT/dist/oink_${VERSION}_amd64.deb"}
 test "$(dpkg --print-architecture)" = amd64
 BIN=${BIN:-"${CARGO_TARGET_DIR:-$ROOT/target}/release/oink"}

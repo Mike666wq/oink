@@ -44,7 +44,9 @@ impl Session {
     // Only this worker waits for Request responses. It never enables capture.
     fn authorize() -> Result<Self, String> {
         let bus = Bus::connect()?;
-        let path = create_session(&bus)?;
+        let version = capture_version(&bus)?;
+        tracing::info!(version, "InputCapture portal version");
+        let path = create_session(&bus, version)?;
         let (tx, signals) = mpsc::channel();
         install_signals(&bus, &path, tx)?;
         let mut session = Self {
@@ -58,7 +60,9 @@ impl Session {
             zones: Vec::new(),
             sequences: Default::default(),
         };
-        start_session(&session.bus, &session.path)?;
+        if version >= 2 {
+            start_session(&session.bus, &session.path)?;
+        }
         let fd = connect_eis(&session.bus, &session.path)?;
         session
             .ei
@@ -102,6 +106,7 @@ impl Session {
         if requested != self.enabled {
             if requested {
                 enable(&self.bus, &self.path)?;
+                tracing::info!("InputCapture barriers enabled");
                 state.attached.store(true, Ordering::Release);
                 capture_loop::capture_available(true);
             } else {
@@ -345,7 +350,40 @@ fn install_signals(bus: &Bus, session: &str, tx: mpsc::Sender<Signal>) -> Result
     Ok(())
 }
 
-fn create_session(bus: &Bus) -> Result<String, String> {
+// The dispatcher may list v2 methods even if the GNOME backend only implements v1.
+fn capture_version(bus: &Bus) -> Result<u32, String> {
+    let msg = Message::new_method_call(DEST, PATH, "org.freedesktop.DBus.Properties", "Get")
+        .map_err(|e| e.to_string())?
+        .append2(IFACE, "version");
+    let reply = bus.call_method(msg, Duration::from_secs(5))?;
+    match reply.get_items().first().map(MessageItem::peel) {
+        Some(MessageItem::UInt32(version)) if *version > 0 => Ok(*version),
+        _ => Err("InputCapture version unavailable".into()),
+    }
+}
+
+fn create_session(bus: &Bus, version: u32) -> Result<String, String> {
+    if version == 1 {
+        // v1 creates and authorizes in one request. Never retry a denial via another API.
+        let result =
+            oink_linux::portal::portal_request(bus, IFACE, "CreateSession", Duration::from_secs(120), |msg, token| {
+                let options = oink_linux::portal::options_dict(
+                    vec![
+                        ("session_handle_token", MessageItem::Str("oink_input_capture".into())),
+                        ("capabilities", MessageItem::UInt32(CAP_KEYBOARD | CAP_POINTER)),
+                    ],
+                    Some(token),
+                );
+                Ok(msg.append2("", options))
+            })
+            .map_err(|e| e.to_string())?;
+        validate_grant(&result)?;
+        return dict_get(&result, "session_handle")
+            .and_then(bus::as_str)
+            .filter(|path| dbus::Path::new(*path).is_ok())
+            .map(str::to_owned)
+            .ok_or_else(|| "InputCapture v1 invalid session_handle".into());
+    }
     let options = bus::dict_sv(vec![(
         "session_handle_token",
         MessageItem::Str("oink_input_capture".into()),

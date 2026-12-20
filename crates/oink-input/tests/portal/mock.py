@@ -83,6 +83,16 @@ def handle(_, msg):
                       'NotifyPointerMotionAbsolute': 'oa{sv}udd', 'NotifyPointerMotion': 'oa{sv}dd',
                       'NotifyPointerButton': 'oa{sv}iu', 'NotifyKeyboardKeycode': 'oa{sv}iu',
                       'NotifyPointerAxis': 'oa{sv}dd', 'NotifyPointerAxisDiscrete': 'oa{sv}ui'}
+        version = 2 if case == 'geometry' else 1
+        if key == 'Properties.Get':
+            assert args == [portal + 'InputCapture', 'version'] and msg.get_signature() == 'ss'
+            reply('v', dbus.UInt32(version))
+            return dbus.lowlevel.HANDLER_RESULT_HANDLED
+        if key == 'InputCapture.CreateSession':
+            assert version == 1 and msg.get_signature() == 'sa{sv}'
+            assert args[0] == '' and args[1]['capabilities'] == 3 and args[1]['session_handle_token']
+            request({'session_handle': dbus.ObjectPath(ic), 'capabilities': dbus.UInt32(3)})
+            return dbus.lowlevel.HANDLER_RESULT_HANDLED
         assert msg.get_signature() == signatures.get(name, 'oa{sv}'), (key, msg.get_signature())
         if args and isinstance(args[0], dbus.ObjectPath):
             assert args[0] == (ic if iface == 'InputCapture' else rd)
@@ -91,6 +101,7 @@ def handle(_, msg):
         elif name == 'CreateSession':
             request({'session_handle': dbus.String(rd)})
         elif name == 'CreateSession2':
+            assert version == 2
             reply('a{sv}', {'session_handle': dbus.ObjectPath(ic)})
         elif name in ('SelectDevices', 'SelectSources'):
             assert args[1]['types'] == (3 if name == 'SelectDevices' else 1)
@@ -109,6 +120,7 @@ def handle(_, msg):
                 signal(root, 'Clipboard', 'SelectionOwnerChanged', 'oa{sv}', rd,
                        {'mime_types': dbus.Array(list(formats) or ['text/plain'], signature='s'), 'session_is_owner': False})
         elif key == 'InputCapture.Start':
+            assert version == 2
             assert args[2]['capabilities'] == 3
             request({'capabilities': dbus.UInt32(3)})
         elif name == 'ConnectToEIS':
